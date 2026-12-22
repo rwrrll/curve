@@ -275,7 +275,7 @@ function main() {
       notarizeArtifact(dmgPath, notaryAuthArgs);
       stapleArtifact(dmgPath);
     }
-    const manifestPath = path.join(RELEASE_DIR, 'latest-mac-arm64.json');
+    const manifestPath = path.join(path.dirname(zipPath), 'latest-mac-arm64.json');
     const zipFileName = path.basename(zipPath);
     const manifest = {
       currentRelease: pkg.version,
