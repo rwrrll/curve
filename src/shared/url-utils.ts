@@ -239,3 +239,32 @@ export function extractExternalUrlsFromArgv(argv: readonly string[]): string[] {
 
   return urls;
 }
+
+export function formatWindowTitle(
+  tabTitle: string | undefined,
+  url: string | undefined,
+  appName = 'Curve',
+): string {
+  const cleanTitle = (tabTitle ?? '').trim();
+  let host = '';
+  if (url) {
+    try {
+      const parsed = new URL(url);
+      if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
+        host = parsed.hostname;
+      }
+    } catch {
+      // Ignore non-URL strings
+    }
+  }
+
+  if (cleanTitle && host) {
+    if (cleanTitle.toLowerCase().includes(host.toLowerCase())) {
+      return `${cleanTitle} — ${appName}`;
+    }
+    return `${cleanTitle} — ${host} — ${appName}`;
+  }
+  if (cleanTitle) return `${cleanTitle} — ${appName}`;
+  if (host) return `${host} — ${appName}`;
+  return appName;
+}

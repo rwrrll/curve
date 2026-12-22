@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_SEARCH_ENGINE,
   extractExternalUrlsFromArgv,
+  formatWindowTitle,
   getDisplayHost,
   getMonogram,
   getMonogramColor,
@@ -255,5 +256,21 @@ describe('extractExternalUrlsFromArgv', () => {
       ]),
       ['https://github.com/rwrrll/curve'],
     );
+  });
+});
+
+describe('formatWindowTitle', () => {
+  it('includes page title and hostname for macOS accessibility and 1Password matching', () => {
+    assert.equal(
+      formatWindowTitle('Login', 'https://news.ycombinator.com/login'),
+      'Login — news.ycombinator.com — Curve',
+    );
+    assert.equal(
+      formatWindowTitle('GitHub — github.com', 'https://github.com/rwrrll/curve'),
+      'GitHub — github.com — Curve',
+    );
+    assert.equal(formatWindowTitle('', 'https://appstoreconnect.apple.com'), 'appstoreconnect.apple.com — Curve');
+    assert.equal(formatWindowTitle('Settings', 'about:blank'), 'Settings — Curve');
+    assert.equal(formatWindowTitle(undefined, undefined), 'Curve');
   });
 });

@@ -22,6 +22,7 @@ import {
   type ClosedTabEntry,
 } from '../shared/closed-tabs';
 import { matchShortcut } from '../shared/shortcuts';
+import { formatWindowTitle } from '../shared/url-utils';
 import {
   IPC,
   type AppSnapshot,
@@ -139,6 +140,19 @@ function showToast(message: string): void {
   }
 }
 
+function syncWindowTitle(): void {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  const activeTab = state ? getTabItem(state, state.activeTabId) : null;
+  const runtime = activeTab ? viewManager?.getRuntimeFor(activeTab.id) : undefined;
+  const title = formatWindowTitle(
+    activeTab?.title,
+    runtime?.currentUrl || activeTab?.url,
+  );
+  if (mainWindow.getTitle() !== title) {
+    mainWindow.setTitle(title);
+  }
+}
+
 function syncActiveView(): void {
   if (!state || !viewManager) return;
   linkPreview?.hide();
@@ -158,6 +172,7 @@ function syncActiveView(): void {
   } else {
     viewManager.deactivateCurrentView();
   }
+  syncWindowTitle();
 }
 
 function openCommandBar(mode: CommandBarMode): void {
@@ -1211,8 +1226,12 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
         state = next;
         broadcastState();
       }
+      if (state.activeTabId === tabId) {
+        syncWindowTitle();
+      }
     },
     onRuntimeChange: () => {
+      syncWindowTitle();
       sendSnapshot();
     },
     onOpenNewTab: (url, activate) => {
