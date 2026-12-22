@@ -1,0 +1,64 @@
+pkgname=curve-bin
+pkgver=0.1.6
+pkgrel=1
+pkgdesc='Minimal Chromium browser with Spaces, vertical tabs, folders, and Ctrl+T command bar'
+arch=('x86_64' 'aarch64')
+url='https://github.com/rwrrll/curve'
+license=('MIT')
+depends=(
+  'alsa-lib'
+  'at-spi2-core'
+  'cairo'
+  'dbus'
+  'expat'
+  'glib2'
+  'gtk3'
+  'libcups'
+  'libdrm'
+  'libxcomposite'
+  'libxdamage'
+  'libxext'
+  'libxfixes'
+  'libxkbcommon'
+  'libxrandr'
+  'mesa'
+  'nspr'
+  'nss'
+  'pango'
+  'xdg-utils'
+)
+optdepends=(
+  'libsecret: system keyring integration for cookies and site storage'
+  'xdg-desktop-portal: native file dialogs on Wayland'
+)
+provides=('curve')
+conflicts=('curve')
+options=('!strip' '!debug')
+source_x86_64=("https://github.com/rwrrll/curve/releases/download/v${pkgver}/Curve-${pkgver}-linux-x64.tar.gz")
+source_aarch64=("https://github.com/rwrrll/curve/releases/download/v${pkgver}/Curve-${pkgver}-linux-arm64.tar.gz")
+sha256sums_x86_64=('SKIP')
+sha256sums_aarch64=('SKIP')
+
+package() {
+  local _arch='x64'
+  if [[ "$CARCH" == 'aarch64' ]]; then
+    _arch='arm64'
+  fi
+  local _src="$srcdir/curve-linux-${_arch}"
+
+  install -dm755 "$pkgdir/opt" "$pkgdir/usr/bin"
+  cp -a "$_src" "$pkgdir/opt/curve"
+  chmod 0755 "$pkgdir/opt/curve/curve" "$pkgdir/opt/curve/curve-wrapper"
+  ln -s /opt/curve/curve-wrapper "$pkgdir/usr/bin/curve"
+
+  install -Dm644 "$_src/share/applications/curve.desktop" \
+    "$pkgdir/usr/share/applications/curve.desktop"
+  install -Dm644 "$_src/share/icons/hicolor/scalable/apps/curve.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/curve.svg"
+  install -Dm644 "$_src/share/icons/hicolor/512x512/apps/curve.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/curve.png"
+  install -Dm644 "$_src/LICENSE.curve" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  rm -rf "$pkgdir/opt/curve/share" "$pkgdir/opt/curve/LICENSE.curve"
+}

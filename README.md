@@ -52,10 +52,45 @@ npm start
 | `npm run migrate-arc-session` | Decrypt & copy Arc cookies + Local Storage / IndexedDB / Session Storage / WebStorage (macOS) |
 | `npm run install:mac` | Package `Curve.app` with custom icon and install to `/Applications` (Spotlight & Dock ready) |
 | `npm run package:mac` | Package `release/Curve.app` (pass `--sign "<Identity>" --release` for signed `.dmg` + `.zip`) |
+| `npm run install:linux` | Package & install Curve to `~/.local/{opt,bin,share}` (desktop launcher + icons, no `sudo`) |
+| `npm run install:arch` | Build and install a native Arch/Omarchy package via `pkgbuild/PKGBUILD` (`makepkg -fsi`) |
+| `npm run package:linux` | Package `release/curve-linux-<arch>/` (pass `--release` for `.tar.gz` + `.sha256`, `--set-default` for default browser) |
 | `npm test` | Run unit test suite (`node --test`) |
 | `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
 
-**Linux:** Everything runs natively on Linux (`npm install && npm start`), storing workspace state at `~/.config/curve/workspace.json`. To move your migrated macOS Spaces over to Linux, copy `~/Library/Application Support/curve/workspace.json` to `~/.config/curve/workspace.json`.
+---
+
+## Quick Start (Linux & Omarchy)
+
+### One-line install (Omarchy, Arch, or any Linux distro)
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/rwrrll/curve/main/scripts/install-linux.sh | bash
+```
+
+- On **Omarchy / Arch**, this automatically downloads the release `curve-bin.PKGBUILD` and installs a pacman-managed package (`/opt/curve`, `/usr/bin/curve`, desktop entry, icons — appears in `Super+Space` and uninstalls cleanly with `pacman -R curve-bin`).
+- On **any other Linux distro** (or with `--user` for a zero-`sudo` / non-interactive install), it downloads and verifies the release tarball and installs to `~/.local/{opt,bin,share}`.
+- Flags: `--user` (no `sudo`), `--arch`, `--set-default`, `-y`/`--yes` (non-interactive `makepkg --noconfirm`), `--version <ver>`.
+
+### Build & install from source
+
+```bash
+git clone https://github.com/rwrrll/curve.git && cd curve
+npm run install:arch   # Omarchy / Arch (pacman-managed via pkgbuild/PKGBUILD)
+# or on any Linux distro (no sudo):
+npm install && npm run install:linux
+```
+
+### Make Curve Your Default Browser on Linux / Omarchy
+
+```bash
+env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser curve.desktop
+```
+
+(Or pass `--set-default` to `node scripts/package-linux.mjs --install --set-default`, or use **Alt → File → Make Default Browser…** inside Curve.) Unsetting `BROWSER` and `XDG_CURRENT_DESKTOP` ensures Omarchy's `Super+Shift+B` (`omarchy-launch-browser`) and `xdg-open` route directly to Curve.
+
+- **Extra Chromium flags:** Add one flag per line to `~/.config/curve-flags.conf` (Wayland and Omarchy `gnome-libsecret` keyring flags are handled automatically).
+- **Migrating Spaces from macOS:** Copy `~/Library/Application Support/curve/workspace.json` to `~/.config/curve/workspace.json`.
 
 ---
 

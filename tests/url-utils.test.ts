@@ -2,6 +2,7 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   DEFAULT_SEARCH_ENGINE,
+  extractExternalUrlsFromArgv,
   getDisplayHost,
   getMonogram,
   getMonogramColor,
@@ -206,5 +207,53 @@ describe('getMonogramColor', () => {
       ),
     );
     assert.ok(uniqueColors.size > 1);
+  });
+});
+
+describe('extractExternalUrlsFromArgv', () => {
+  it('extracts http, https, and file URLs while skipping binary, entry path, and flags', () => {
+    assert.deepEqual(
+      extractExternalUrlsFromArgv([
+        '/opt/curve/curve',
+        '--ozone-platform-hint=auto',
+        '--password-store=gnome-libsecret',
+        'https://omarchy.org/docs',
+        'http://localhost:3000/callback?code=123',
+        'file:///home/user/report.html',
+      ]),
+      [
+        'https://omarchy.org/docs',
+        'http://localhost:3000/callback?code=123',
+        'file:///home/user/report.html',
+      ],
+    );
+  });
+
+  it('ignores dev entrypoint args, flag values with URLs, and invalid URLs', () => {
+    assert.deepEqual(
+      extractExternalUrlsFromArgv([
+        '/usr/bin/electron',
+        '.',
+        '--proxy-server=http://127.0.0.1:8080',
+        '--incognito',
+        'not-a-url',
+        'https://',
+        'https://example.com/has space',
+        'mailto:user@example.com',
+      ]),
+      [],
+    );
+  });
+
+  it('supports URLs passed after -- separator', () => {
+    assert.deepEqual(
+      extractExternalUrlsFromArgv([
+        'curve',
+        '--password-store=gnome-libsecret',
+        '--',
+        'https://github.com/rwrrll/curve',
+      ]),
+      ['https://github.com/rwrrll/curve'],
+    );
   });
 });

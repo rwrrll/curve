@@ -1,0 +1,184 @@
+name: Release Linux
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag to attach Linux artifacts to (e.g. v0.1.5). Leave blank to build without publishing.'
+        required: false
+        default: ''
+
+permissions:
+  contents: write
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: x64
+            runner: ubuntu-latest
+          - arch: arm64
+            runner: ubuntu-24.04-arm
+
+    runs-on: ${{ matrix.runner }}
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Typecheck & unit tests
+        run: |
+          npm run typecheck
+          npm test
+
+      - name: Build & package Linux tarball (${{ matrix.arch }})
+        run: |
+          npm run build
+          node scripts/package-linux.mjs --release
+
+      - name: Upload Linux release artifact (${{ matrix.arch }})
+        uses: actions/upload-artifact@v4
+        with:
+          name: curve-linux-${{ matrix.arch }}
+          path: |
+            release/Curve-*-linux-${{ matrix.arch }}.tar.gz
+            release/Curve-*-linux-${{ matrix.arch }}.tar.gz.sha256
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Download artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: artifacts
+          merge-multiple: true
+
+      - name: Generate curve-bin PKGBUILD with release checksums
+        id: pkgbuild
+        run: |
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="${{ github.event_name == 'push' && github.ref_name || inputs.tag }}"
+          SHA_X64="$(awk '{print $1}' "artifacts/Curve-${VERSION}-linux-x64.tar.gz.sha256")"
+          SHA_ARM64="$(awk '{print $1}' "artifacts/Curve-${VERSION}-linux-arm64.tar.gz.sha256")"
+
+          sed \
+            -e "s/^pkgver=.*/pkgver=${VERSION}/" \
+            -e "s/^sha256sums_x86_64=.*/sha256sums_x86_64=('${SHA_X64}')/" \
+            -e "s/^sha256sums_aarch64=.*/sha256sums_aarch64=('${SHA_ARM64}')/" \
+            pkgbuild/aur-bin/PKGBUILD > artifacts/curve-bin.PKGBUILD
+
+          echo "version=${VERSION}" >> "$GITHUB_OUTPUT"
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: Upload curve-bin PKGBUILD artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: curve-bin-pkgbuild
+          path: artifacts/curve-bin.PKGBUILD
+
+      - name: Upload Linux tarballs & PKGBUILD to GitHub Release
+        if: steps.pkgbuild.outputs.tag != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ steps.pkgbuild.outputs.tag }}
+          VERSION: ${{ steps.pkgbuild.outputs.version }}
+        run: |
+          if ! gh release view "$TAG" >/dev/null 2>&1; then
+            gh release create "$TAG" --title "Curve ${VERSION}" --generate-notes
+          fi
+          gh release upload "$TAG" \
+            "artifacts/Curve-${VERSION}-linux-x64.tar.gz" \
+            "artifacts/Curve-${VERSION}-linux-x64.tar.gz.sha256" \
+            "artifacts/Curve-${VERSION}-linux-arm64.tar.gz" \
+            "artifacts/Curve-${VERSION}-linux-arm64.tar.gz.sha256" \
+            "artifacts/curve-bin.PKGBUILD" \
+            --clobber
+
+      - name: Publish updated curve-bin to AUR
+        if: steps.pkgbuild.outputs.tag != '' && secrets.AUR_SSH_PRIVATE_KEY != ''
+        env:
+          AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
+          VERSION: ${{ steps.pkgbuild.outputs.version }}
+        run: |
+          mkdir -p ~/.ssh
+          chmod 700 ~/.ssh
+          printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
+          chmod 600 ~/.ssh/aur
+          ssh-keyscan -t ed25519 aur.archlinux.org >> ~/.ssh/known_hosts
+
+          GIT_SSH_COMMAND='ssh -i ~/.ssh/aur -o IdentitiesOnly=yes' \
+            git clone ssh://aur@aur.archlinux.org/curve-bin.git aur-repo
+          cp artifacts/curve-bin.PKGBUILD aur-repo/PKGBUILD
+
+          # Generate .SRCINFO without requiring makepkg on Ubuntu
+          SHA_X64="$(awk '{print $1}' "artifacts/Curve-${VERSION}-linux-x64.tar.gz.sha256")"
+          SHA_ARM64="$(awk '{print $1}' "artifacts/Curve-${VERSION}-linux-arm64.tar.gz.sha256")"
+          cat > aur-repo/.SRCINFO <<EOF
+          pkgbase = curve-bin
+          	pkgdesc = Minimal Chromium browser with Spaces, vertical tabs, folders, and Ctrl+T command bar
+          	pkgver = ${VERSION}
+          	pkgrel = 1
+          	url = https://github.com/rwrrll/curve
+          	arch = x86_64
+          	arch = aarch64
+          	license = MIT
+          	depends = alsa-lib
+          	depends = at-spi2-core
+          	depends = cairo
+          	depends = dbus
+          	depends = expat
+          	depends = glib2
+          	depends = gtk3
+          	depends = libcups
+          	depends = libdrm
+          	depends = libxcomposite
+          	depends = libxdamage
+          	depends = libxext
+          	depends = libxfixes
+          	depends = libxkbcommon
+          	depends = libxrandr
+          	depends = mesa
+          	depends = nspr
+          	depends = nss
+          	depends = pango
+          	depends = xdg-utils
+          	optdepends = libsecret: system keyring integration for cookies and site storage
+          	optdepends = xdg-desktop-portal: native file dialogs on Wayland
+          	provides = curve
+          	conflicts = curve
+          	options = !strip
+          	options = !debug
+          	source_x86_64 = https://github.com/rwrrll/curve/releases/download/v${VERSION}/Curve-${VERSION}-linux-x64.tar.gz
+          	sha256sums_x86_64 = ${SHA_X64}
+          	source_aarch64 = https://github.com/rwrrll/curve/releases/download/v${VERSION}/Curve-${VERSION}-linux-arm64.tar.gz
+          	sha256sums_aarch64 = ${SHA_ARM64}
+
+          pkgname = curve-bin
+          EOF
+
+          cd aur-repo
+          git config user.name "${GITHUB_ACTOR}"
+          git config user.email "${GITHUB_ACTOR}@users.noreply.github.com"
+          git add PKGBUILD .SRCINFO
+          if ! git diff --cached --quiet; then
+            git commit -m "Update curve-bin to ${VERSION}"
+            GIT_SSH_COMMAND='ssh -i ~/.ssh/aur -o IdentitiesOnly=yes' git push origin master
+          fi

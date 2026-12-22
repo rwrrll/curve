@@ -1,0 +1,71 @@
+pkgname=curve
+pkgver=0.1.6
+pkgrel=1
+pkgdesc='Minimal Chromium browser with Spaces, vertical tabs, folders, and Ctrl+T command bar'
+arch=('x86_64' 'aarch64')
+url='https://github.com/rwrrll/curve'
+license=('MIT')
+depends=(
+  'alsa-lib'
+  'at-spi2-core'
+  'cairo'
+  'dbus'
+  'expat'
+  'glib2'
+  'gtk3'
+  'libcups'
+  'libdrm'
+  'libxcomposite'
+  'libxdamage'
+  'libxext'
+  'libxfixes'
+  'libxkbcommon'
+  'libxrandr'
+  'mesa'
+  'nspr'
+  'nss'
+  'pango'
+  'xdg-utils'
+)
+optdepends=(
+  'libsecret: system keyring integration for cookies and site storage'
+  'xdg-desktop-portal: native file dialogs on Wayland'
+)
+# node/npm may come from mise (Omarchy default) rather than pacman, so check in build().
+makedepends=('unzip')
+provides=('curve')
+conflicts=('curve-bin')
+options=('!strip' '!debug')
+source=()
+sha256sums=()
+
+build() {
+  if ! command -v node >/dev/null 2>&1 || ! command -v npm >/dev/null 2>&1; then
+    echo "error: node and npm are required to build curve from source" >&2
+    return 1
+  fi
+  cd "$startdir/.."
+  if [[ ! -d node_modules/esbuild || ! -d node_modules/electron ]]; then
+    npm ci
+  fi
+  npm run build
+  node scripts/package-linux.mjs --output-dir "$srcdir/curve-stage"
+}
+
+package() {
+  install -dm755 "$pkgdir/opt" "$pkgdir/usr/bin"
+  cp -a "$srcdir/curve-stage" "$pkgdir/opt/curve"
+  chmod 0755 "$pkgdir/opt/curve/curve" "$pkgdir/opt/curve/curve-wrapper"
+  ln -s /opt/curve/curve-wrapper "$pkgdir/usr/bin/curve"
+
+  install -Dm644 "$srcdir/curve-stage/share/applications/curve.desktop" \
+    "$pkgdir/usr/share/applications/curve.desktop"
+  install -Dm644 "$srcdir/curve-stage/share/icons/hicolor/scalable/apps/curve.svg" \
+    "$pkgdir/usr/share/icons/hicolor/scalable/apps/curve.svg"
+  install -Dm644 "$srcdir/curve-stage/share/icons/hicolor/512x512/apps/curve.png" \
+    "$pkgdir/usr/share/icons/hicolor/512x512/apps/curve.png"
+  install -Dm644 "$startdir/../LICENSE" \
+    "$pkgdir/usr/share/licenses/$pkgname/LICENSE"
+
+  rm -rf "$pkgdir/opt/curve/share" "$pkgdir/opt/curve/LICENSE.curve"
+}

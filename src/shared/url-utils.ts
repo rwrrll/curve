@@ -214,3 +214,28 @@ export function getMonogramColor(seed: string): string {
   const index = (hash >>> 0) % MONOGRAM_PALETTE.length;
   return MONOGRAM_PALETTE[index] ?? MONOGRAM_PALETTE[0];
 }
+
+const EXTERNAL_URL_RE = /^(?:https?|file):\/\/\S+$/i;
+
+export function extractExternalUrlsFromArgv(argv: readonly string[]): string[] {
+  const urls: string[] = [];
+  let afterDoubleDash = false;
+
+  for (let i = 1; i < argv.length; i += 1) {
+    const raw = argv[i];
+    if (!raw) continue;
+    if (!afterDoubleDash && raw === '--') {
+      afterDoubleDash = true;
+      continue;
+    }
+    if (!afterDoubleDash && raw.startsWith('-')) {
+      continue;
+    }
+    const trimmed = raw.trim();
+    if (!EXTERNAL_URL_RE.test(trimmed)) continue;
+    if (!isValidUrl(trimmed)) continue;
+    urls.push(trimmed);
+  }
+
+  return urls;
+}

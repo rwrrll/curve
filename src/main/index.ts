@@ -1,3 +1,4 @@
+import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
 import {
@@ -34,7 +35,7 @@ import {
   type TabItem,
   type WorkspaceState,
 } from '../shared/types';
-import { resolveNavigationInput } from '../shared/url-utils';
+import { extractExternalUrlsFromArgv, resolveNavigationInput } from '../shared/url-utils';
 import * as ops from '../shared/workspace-ops';
 import {
   applyPendingArcStorageMigrationSync,
@@ -353,7 +354,7 @@ function switchSpaceDelta(delta: -1 | 1): void {
 
 function openExternalUrlInTab(rawUrl: string): void {
   const trimmed = rawUrl.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return;
+  if (!/^(?:https?|file):\/\//i.test(trimmed)) return;
 
   if (!state || !mainWindow || mainWindow.isDestroyed()) {
     pendingExternalUrls.push(trimmed);
@@ -375,6 +376,38 @@ function openExternalUrlInTab(rawUrl: string): void {
 }
 
 function makeDefaultBrowser(): void {
+  if (process.platform === 'linux') {
+    // Unset BROWSER and XDG_CURRENT_DESKTOP so desktop routing wrappers
+    // (such as Omarchy's omarchy-browser.desktop) do not shadow mimeapps.list.
+    const env = { ...process.env };
+    delete env.BROWSER;
+    delete env.XDG_CURRENT_DESKTOP;
+    execFile('xdg-settings', ['set', 'default-web-browser', 'curve.desktop'], { env }, (err) => {
+      if (!err) {
+        showToast('Curve is now your default browser');
+        return;
+      }
+      const httpOk = app.setAsDefaultProtocolClient('http');
+      const httpsOk = app.setAsDefaultProtocolClient('https');
+      if (httpOk && httpsOk) {
+        showToast('Curve is now your default browser');
+        return;
+      }
+      const opts: MessageBoxOptions = {
+        type: 'info',
+        title: 'Could Not Set Default Browser',
+        message: 'Install Curve’s desktop entry before setting it as your default browser.',
+        detail:
+          'Run `npm run install:linux` (or `npm run install:arch` on Arch/Omarchy), then try again.',
+        buttons: ['OK'],
+      };
+      void (mainWindow && !mainWindow.isDestroyed()
+        ? dialog.showMessageBox(mainWindow, opts)
+        : dialog.showMessageBox(opts));
+    });
+    return;
+  }
+
   app.setAsDefaultProtocolClient('http');
   app.setAsDefaultProtocolClient('https');
 }
@@ -1143,6 +1176,7 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     ...(windowIcon ? { icon: windowIcon } : {}),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 14 } } : {}),
+    ...(process.platform === 'linux' ? { autoHideMenuBar: true } : {}),
     webPreferences: {
       preload: path.join(__dirname, '../preload/sidebar-preload.js'),
       contextIsolation: true,
@@ -1356,7 +1390,14 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
 }
 
 function bootstrap(): void {
+  if (process.platform === 'linux') {
+    process.env.CHROME_DESKTOP = process.env.CHROME_DESKTOP || 'curve.desktop';
+  }
   app.commandLine.appendSwitch('enable-features', 'OverscrollHistoryNavigation');
+
+  for (const url of extractExternalUrlsFromArgv(process.argv)) {
+    pendingExternalUrls.push(url);
+  }
 
   const customDataDir = process.env.CURVE_DATA_DIR?.trim();
   if (customDataDir) {
@@ -1375,7 +1416,17 @@ function bootstrap(): void {
       return;
     }
 
-    app.on('second-instance', () => {
+    app.on('second-instance', (_event, commandLine) => {
+      const externalUrls = extractExternalUrlsFromArgv(commandLine);
+      if (externalUrls.length > 0) {
+        if ((!mainWindow || mainWindow.isDestroyed()) && state) {
+          createMainWindow(null);
+        }
+        for (const url of externalUrls) {
+          openExternalUrlInTab(url);
+        }
+        return;
+      }
       if (!mainWindow || mainWindow.isDestroyed()) {
         if (state) {
           createMainWindow(null);

@@ -106,7 +106,16 @@ export function setupApplicationMenu(actions: MenuActions): void {
           label: 'Import from Arc...',
           click: () => actions.importFromArc(),
         },
-        ...(isMac ? [] : ([{ type: 'separator' }, { role: 'quit' }] as MenuItemConstructorOptions[])),
+        ...(isMac
+          ? []
+          : ([
+              {
+                label: 'Make Default Browser…',
+                click: () => actions.makeDefaultBrowser(),
+              },
+              { type: 'separator' },
+              { role: 'quit' },
+            ] as MenuItemConstructorOptions[])),
       ],
     },
     {
