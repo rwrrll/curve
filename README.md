@@ -1,6 +1,12 @@
-# Curve
+<p align="center">
+  <img src="assets/icon-1024.png" alt="Curve" width="96" height="96" />
+</p>
 
-**A minimal Chromium browser with Spaces, vertical tabs, folders, and `⌘T` — built for Arc refugees.**
+<h1 align="center">Curve</h1>
+
+<p align="center">
+  <strong>A minimal Chromium browser with Spaces, vertical tabs, folders, and <code>⌘T</code> — built for Arc refugees.</strong>
+</p>
 
 Got locked out of Arc today and don't want an "AI browser" that can pull the plug on your tabs tomorrow? **Curve** keeps the parts of Arc that actually made it great, drops everything else, runs on standard Chromium (via Electron 35), and pulls your Spaces, folders, tabs, and even your cookies straight out of Arc's local disk files — even if Arc won't open anymore.
 

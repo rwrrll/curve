@@ -1,3 +1,4 @@
+import fs from 'node:fs';
 import path from 'node:path';
 import {
   app,
@@ -863,6 +864,11 @@ function registerIpcHandlers(): void {
   });
 }
 
+function resolveAppIconPath(): string | undefined {
+  const candidate = path.join(__dirname, '../assets/icon-512.png');
+  return fs.existsSync(candidate) ? candidate : undefined;
+}
+
 function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): BrowserWindow {
   if (!state) {
     throw new Error('Cannot create window before workspace state is loaded');
@@ -872,6 +878,7 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
   const backgroundColor =
     state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ?? FALLBACK_BG;
   lastWindowBg = backgroundColor;
+  const windowIcon = process.platform === 'darwin' ? undefined : resolveAppIconPath();
 
   const win = new BrowserWindow({
     width: 1320,
@@ -879,6 +886,7 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     minWidth: 680,
     minHeight: 440,
     backgroundColor,
+    ...(windowIcon ? { icon: windowIcon } : {}),
     titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 14 } } : {}),
     webPreferences: {
@@ -1068,6 +1076,13 @@ function bootstrap(): void {
   });
 
   void app.whenReady().then(() => {
+    if (process.platform === 'darwin' && !app.isPackaged) {
+      const dockIcon = resolveAppIconPath();
+      if (dockIcon) {
+        app.dock?.setIcon(dockIcon);
+      }
+    }
+
     store = new WorkspaceStore();
     const loaded = store.load();
     state = loaded.state;

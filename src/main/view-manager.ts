@@ -44,7 +44,7 @@ export interface ViewManagerCallbacks {
 
 const DEFAULT_MAX_LIVE_VIEWS = 24;
 const VIEW_BORDER_RADIUS = 10;
-const VIEW_BACKGROUND_COLOR = '#181a1f';
+const VIEW_BACKGROUND_COLOR = '#ffffff';
 
 function matchShortcut(input: Input): ShortcutEvent | null {
   const isMac = process.platform === 'darwin';

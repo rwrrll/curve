@@ -129,6 +129,16 @@ async function buildApp() {
   if (fs.existsSync('src/renderer')) {
     copyStatic('src/renderer', 'dist/renderer');
   }
+
+  if (fs.existsSync('assets')) {
+    fs.mkdirSync('dist/assets', { recursive: true });
+    for (const file of ['icon-512.png', 'logo-mark.svg']) {
+      const src = path.join('assets', file);
+      if (fs.existsSync(src)) {
+        fs.copyFileSync(src, path.join('dist/assets', file));
+      }
+    }
+  }
 }
 
 async function buildTestFiles() {
