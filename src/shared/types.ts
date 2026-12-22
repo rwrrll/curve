@@ -179,6 +179,7 @@ export const IPC = {
   OPEN_COMMAND_BAR: 'arc:open-command-bar',
   IMPORT_FROM_ARC: 'arc:import-from-arc',
   OPEN_DEVTOOLS: 'arc:open-devtools',
+  SHOW_CONTEXT_MENU: 'arc:show-context-menu',
 
   // Command Bar Overlay <-> Main
   CMDBAR_OPEN: 'arc:cmdbar-open',
@@ -194,6 +195,14 @@ export const IPC = {
   // Tab Preload -> Main
   TAB_SWIPE_NAV: 'arc:tab-swipe-nav',
 } as const;
+
+export interface NativeContextMenuItem {
+  id?: string;
+  label?: string;
+  type?: 'normal' | 'separator';
+  enabled?: boolean;
+  submenu?: NativeContextMenuItem[];
+}
 
 export interface FindResultPayload {
   activeMatchOrdinal: number;
@@ -242,6 +251,7 @@ export interface SidebarBridge {
   openCommandBar(mode: CommandBarMode): Promise<void>;
   importFromArc(): Promise<ArcMigrationSummary | null>;
   openDevTools(): Promise<void>;
+  showContextMenu(items: NativeContextMenuItem[]): Promise<string | null>;
 }
 
 export interface CommandBarBridge {

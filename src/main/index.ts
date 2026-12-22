@@ -6,9 +6,11 @@ import {
   clipboard,
   dialog,
   ipcMain,
+  Menu,
   session,
   webContents,
   type Input,
+  type MenuItemConstructorOptions,
   type MessageBoxOptions,
 } from 'electron';
 import { importArcFromFile } from '../shared/arc-importer';
@@ -20,6 +22,7 @@ import {
   type CommandBarAction,
   type CommandBarMode,
   type DropTarget,
+  type NativeContextMenuItem,
   type TabItem,
   type WorkspaceState,
 } from '../shared/types';
@@ -990,6 +993,52 @@ function registerIpcHandlers(): void {
   ipcMain.handle(IPC.OPEN_DEVTOOLS, (): void => {
     openActiveTabDevTools();
   });
+
+  ipcMain.handle(
+    IPC.SHOW_CONTEXT_MENU,
+    (_ev, items: NativeContextMenuItem[]): Promise<string | null> => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        return Promise.resolve(null);
+      }
+
+      return new Promise((resolve) => {
+        let settled = false;
+        const finish = (id: string | null) => {
+          if (settled) return;
+          settled = true;
+          resolve(id);
+        };
+
+        const toTemplate = (entries: NativeContextMenuItem[]): MenuItemConstructorOptions[] =>
+          entries.map((entry): MenuItemConstructorOptions => {
+            if (entry.type === 'separator') {
+              return { type: 'separator' };
+            }
+            if (entry.submenu) {
+              return {
+                label: entry.label ?? '',
+                enabled: entry.enabled ?? true,
+                submenu: toTemplate(entry.submenu),
+              };
+            }
+            return {
+              label: entry.label ?? '',
+              enabled: entry.enabled ?? true,
+              click: () => finish(entry.id ?? null),
+            };
+          });
+
+        const menu = Menu.buildFromTemplate(toTemplate(items));
+        menu.popup({
+          window: mainWindow ?? undefined,
+          callback: () => {
+            // Defer slightly so menu item click resolves before menu-will-close fallback
+            setTimeout(() => finish(null), 0);
+          },
+        });
+      });
+    },
+  );
 
   ipcMain.handle(IPC.FIND_QUERY, (_event, text: string): void => {
     lastFindQuery = text;

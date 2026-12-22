@@ -5,6 +5,7 @@ import {
   type ArcMigrationSummary,
   type CommandBarMode,
   type DropTarget,
+  type NativeContextMenuItem,
   type SidebarBridge,
 } from '../shared/types';
 
@@ -83,6 +84,8 @@ const api: SidebarBridge = {
   importFromArc: (): Promise<ArcMigrationSummary | null> =>
     ipcRenderer.invoke(IPC.IMPORT_FROM_ARC),
   openDevTools: (): Promise<void> => ipcRenderer.invoke(IPC.OPEN_DEVTOOLS),
+  showContextMenu: (items: NativeContextMenuItem[]): Promise<string | null> =>
+    ipcRenderer.invoke(IPC.SHOW_CONTEXT_MENU, items),
 };
 
 contextBridge.exposeInMainWorld('arcSidebar', api);

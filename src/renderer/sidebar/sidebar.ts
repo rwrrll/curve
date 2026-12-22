@@ -2,6 +2,7 @@ import type {
   AppSnapshot,
   DropTarget,
   FolderItem,
+  NativeContextMenuItem,
   SidebarBridge,
   SidebarItem,
   Space,
@@ -923,86 +924,42 @@ function render(snapshot: AppSnapshot, forceTabs = false): void {
 }
 
 /* ===========================
-   Context Menus
+   Context Menus (Native Electron Menu — never clipped by WebContentsView)
    =========================== */
 function closeContextMenu(): void {
   els.contextMenu.hidden = true;
   els.contextMenu.replaceChildren();
 }
 
-function positionContextMenu(clientX: number, clientY: number): void {
-  els.contextMenu.hidden = false;
-  const rect = els.contextMenu.getBoundingClientRect();
-  const maxX = Math.max(8, window.innerWidth - rect.width - 8);
-  const maxY = Math.max(8, window.innerHeight - rect.height - 8);
-  els.contextMenu.style.left = `${Math.min(clientX, maxX)}px`;
-  els.contextMenu.style.top = `${Math.min(clientY, maxY)}px`;
-}
-
-function addMenuButton(
-  label: string,
-  onClick: () => void,
-  options?: { danger?: boolean },
-): void {
-  const btn = document.createElement('button');
-  btn.type = 'button';
-  btn.className = 'menu-item';
-  if (options?.danger) {
-    btn.classList.add('danger');
-  }
-  btn.setAttribute('role', 'menuitem');
-  btn.textContent = label;
-  btn.addEventListener('click', () => {
-    closeContextMenu();
-    onClick();
-  });
-  els.contextMenu.appendChild(btn);
-}
-
-function addMenuSeparator(): void {
-  const sep = document.createElement('div');
-  sep.className = 'menu-separator';
-  els.contextMenu.appendChild(sep);
-}
-
-function addMoveToSpaceSection(itemId: string): void {
-  if (!currentSnapshot) return;
+function buildMoveToSpaceMenuItem(
+  itemId: string,
+  handlers: Map<string, () => void>,
+): NativeContextMenuItem | null {
+  if (!currentSnapshot) return null;
   const otherSpaces = currentSnapshot.workspace.spaces.filter(
     (s) => s.id !== currentSnapshot?.workspace.activeSpaceId,
   );
-  if (otherSpaces.length === 0) return;
+  if (otherSpaces.length === 0) return null;
 
-  addMenuSeparator();
-  const label = document.createElement('div');
-  label.className = 'menu-section-label';
-  label.textContent = 'Move to Space ▸';
-  els.contextMenu.appendChild(label);
-
-  const list = document.createElement('div');
-  list.className = 'menu-space-list';
-
-  for (const space of otherSpaces) {
-    const btn = document.createElement('button');
-    btn.type = 'button';
-    btn.className = 'menu-space-item';
-
-    const dot = document.createElement('span');
-    dot.className = 'space-pill-dot';
-    dot.style.backgroundColor = space.theme.accent;
-    btn.appendChild(dot);
-
-    const text = document.createElement('span');
-    text.textContent = space.title;
-    btn.appendChild(text);
-
-    btn.addEventListener('click', () => {
-      closeContextMenu();
+  const submenu: NativeContextMenuItem[] = otherSpaces.map((space) => {
+    const id = `move-to-space:${space.id}`;
+    handlers.set(id, () => {
       void window.arcSidebar.moveTabToSpace(itemId, space.id);
     });
-    list.appendChild(btn);
-  }
+    return { id, label: space.title };
+  });
 
-  els.contextMenu.appendChild(list);
+  return { label: 'Move to Space', submenu };
+}
+
+function showNativeMenu(
+  items: NativeContextMenuItem[],
+  handlers: Map<string, () => void>,
+): void {
+  void window.arcSidebar.showContextMenu(items).then((actionId) => {
+    if (!actionId) return;
+    handlers.get(actionId)?.();
+  });
 }
 
 function beginInlineRename(itemId: string): void {
@@ -1013,120 +970,129 @@ function beginInlineRename(itemId: string): void {
 }
 
 function openTabContextMenu(
-  ev: MouseEvent,
+  _ev: MouseEvent,
   tab: TabItem,
   section: 'favorites' | 'pinned' | 'unpinned',
 ): void {
   if (!currentSnapshot) return;
-  els.contextMenu.replaceChildren();
-
   const rt = currentSnapshot.runtime[tab.id];
   const effectiveUrl = getEffectiveTabUrl(tab, rt);
 
-  addMenuButton('Open', () => {
+  const items: NativeContextMenuItem[] = [];
+  const handlers = new Map<string, () => void>();
+  const add = (id: string, label: string, fn: () => void) => {
+    handlers.set(id, fn);
+    items.push({ id, label });
+  };
+
+  add('open', 'Open', () => {
     void window.arcSidebar.activateTab(tab.id);
   });
 
   if (effectiveUrl) {
-    addMenuButton('Copy URL', () => {
+    add('copy-url', 'Copy URL', () => {
       void window.arcSidebar.copyUrl(effectiveUrl);
     });
   }
 
   if (section !== 'favorites') {
-    addMenuButton('Rename', () => {
+    add('rename', 'Rename', () => {
       beginInlineRename(tab.id);
     });
   } else {
-    addMenuButton('Rename', () => {
+    add('rename', 'Rename', () => {
       openRenameItemModal(tab);
     });
   }
 
-  addMenuButton(section === 'unpinned' ? 'Pin Tab' : 'Unpin Tab', () => {
+  add('toggle-pin', section === 'unpinned' ? 'Pin Tab' : 'Unpin Tab', () => {
     void window.arcSidebar.togglePin(tab.id);
   });
 
-  addMenuButton('Duplicate', () => {
+  add('duplicate', 'Duplicate', () => {
     void window.arcSidebar.duplicateTab(tab.id);
   });
 
   if (section !== 'favorites') {
-    addMoveToSpaceSection(tab.id);
+    const moveItem = buildMoveToSpaceMenuItem(tab.id, handlers);
+    if (moveItem) {
+      items.push({ type: 'separator' }, moveItem);
+    }
   }
 
-  addMenuSeparator();
+  items.push({ type: 'separator' });
 
   if (rt?.loaded && section !== 'unpinned') {
-    addMenuButton('Unload Tab', () => {
+    add('unload', 'Unload Tab', () => {
       void window.arcSidebar.closeTab(tab.id, false);
     });
   }
 
-  addMenuButton(
-    section === 'unpinned' ? 'Close Tab' : 'Remove Tab',
-    () => {
-      void window.arcSidebar.closeTab(tab.id, true);
-    },
-    { danger: true },
-  );
+  add('close', section === 'unpinned' ? 'Close Tab' : 'Remove Tab', () => {
+    void window.arcSidebar.closeTab(tab.id, true);
+  });
 
-  positionContextMenu(ev.clientX, ev.clientY);
+  showNativeMenu(items, handlers);
 }
 
 function openFolderContextMenu(
-  ev: MouseEvent,
+  _ev: MouseEvent,
   folder: FolderItem,
   spaceId: string,
 ): void {
-  els.contextMenu.replaceChildren();
+  const items: NativeContextMenuItem[] = [];
+  const handlers = new Map<string, () => void>();
+  const add = (id: string, label: string, fn: () => void) => {
+    handlers.set(id, fn);
+    items.push({ id, label });
+  };
 
-  addMenuButton('New Tab in Folder', () => {
+  add('new-tab', 'New Tab in Folder', () => {
     openNewTabInFolderModal(spaceId, folder);
   });
 
-  addMenuButton('New Subfolder', () => {
+  add('new-subfolder', 'New Subfolder', () => {
     openNewFolderModal(spaceId, folder.id);
   });
 
-  addMenuButton('Rename Folder', () => {
+  add('rename', 'Rename Folder', () => {
     beginInlineRename(folder.id);
   });
 
-  addMoveToSpaceSection(folder.id);
+  const moveItem = buildMoveToSpaceMenuItem(folder.id, handlers);
+  if (moveItem) {
+    items.push({ type: 'separator' }, moveItem);
+  }
 
-  addMenuSeparator();
-  addMenuButton(
-    'Delete Folder',
-    () => {
-      void window.arcSidebar.deleteItem(folder.id);
-    },
-    { danger: true },
-  );
+  items.push({ type: 'separator' });
+  add('delete', 'Delete Folder', () => {
+    void window.arcSidebar.deleteItem(folder.id);
+  });
 
-  positionContextMenu(ev.clientX, ev.clientY);
+  showNativeMenu(items, handlers);
 }
 
-function openSpaceContextMenu(ev: MouseEvent, space: Space): void {
+function openSpaceContextMenu(_ev: MouseEvent, space: Space): void {
   if (!currentSnapshot) return;
-  els.contextMenu.replaceChildren();
+  const items: NativeContextMenuItem[] = [];
+  const handlers = new Map<string, () => void>();
+  const add = (id: string, label: string, fn: () => void) => {
+    handlers.set(id, fn);
+    items.push({ id, label });
+  };
 
-  addMenuButton('Edit Space', () => {
+  add('edit', 'Edit Space', () => {
     openSpaceModal('edit', space);
   });
 
   if (currentSnapshot.workspace.spaces.length > 1) {
-    addMenuSeparator();
-    addMenuButton(
-      'Delete Space',
-      () => {
-        void window.arcSidebar.deleteSpace(space.id);
-      },
-      { danger: true },
-    );
+    items.push({ type: 'separator' });
+    add('delete', 'Delete Space', () => {
+      void window.arcSidebar.deleteSpace(space.id);
+    });
   }
 
-  positionContextMenu(ev.clientX, ev.clientY);
+  showNativeMenu(items, handlers);
 }
 
 /* ===========================
