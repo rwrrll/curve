@@ -15,6 +15,12 @@ import {
 } from 'electron';
 import { importArcFromFile } from '../shared/arc-importer';
 import {
+  closeTabAndRecord,
+  restoreLastClosedTab,
+  type ClosedTabEntry,
+} from '../shared/closed-tabs';
+import { matchShortcut } from '../shared/shortcuts';
+import {
   IPC,
   type AppSnapshot,
   type ArcDetectionInfo,
@@ -196,35 +202,13 @@ function findStep(forward: boolean): void {
   });
 }
 
-interface ClosedTabEntry {
-  tab: TabItem;
-  section: 'favorites' | 'pinned' | 'unpinned';
-  spaceId?: string;
-  parentFolderId?: string;
-  wasDeleted: boolean;
-}
-
-const MAX_CLOSED_TABS = 25;
-const closedTabs: ClosedTabEntry[] = [];
+let closedTabs: ClosedTabEntry[] = [];
 
 function closeTabById(tabId: string, forceDelete = false): void {
   if (!state) return;
-  const existing = state.items[tabId];
-  const loc = ops.findItemLocation(state, tabId);
-  const res = ops.closeTab(state, tabId, forceDelete);
-  if (existing?.type === 'tab' && loc) {
-    closedTabs.push({
-      tab: { ...existing },
-      section: loc.section,
-      spaceId: loc.spaceId,
-      parentFolderId: loc.parentFolderId,
-      wasDeleted: res.deleted,
-    });
-    if (closedTabs.length > MAX_CLOSED_TABS) {
-      closedTabs.shift();
-    }
-  }
+  const res = closeTabAndRecord(state, closedTabs, tabId, forceDelete);
   state = res.state;
+  closedTabs = res.stack;
   viewManager?.unloadTab(res.unloadedTabId);
   syncActiveView();
   broadcastState();
@@ -245,45 +229,11 @@ function activateFavoriteByIndex(index: number): void {
 }
 
 function reopenClosedTab(): boolean {
-  if (!state || closedTabs.length === 0) return false;
-  const entry = closedTabs.pop();
-  if (!entry) return false;
-
-  if (!entry.wasDeleted && state.items[entry.tab.id]?.type === 'tab') {
-    state = ops.activateTab(state, entry.tab.id);
-    syncActiveView();
-    broadcastState();
-    return true;
-  }
-
-  const targetSpaceId =
-    entry.spaceId && state.spaces.some((s) => s.id === entry.spaceId)
-      ? entry.spaceId
-      : state.activeSpaceId;
-  const targetFolderId =
-    entry.parentFolderId && state.items[entry.parentFolderId]?.type === 'folder'
-      ? entry.parentFolderId
-      : undefined;
-
-  const created = ops.createTab(state, {
-    url: entry.tab.url,
-    title: entry.tab.title,
-    pinned: entry.section === 'pinned' || entry.section === 'favorites',
-    folderId: targetFolderId,
-    spaceId: targetSpaceId,
-    activate: true,
-  });
-  state = created.state;
-
-  if (entry.section === 'favorites') {
-    state = ops.moveItem(state, created.tabId, {
-      spaceId: targetSpaceId,
-      section: 'favorites',
-      index: state.favoriteIds.length,
-    });
-    state = ops.activateTab(state, created.tabId);
-  }
-
+  if (!state) return false;
+  const res = restoreLastClosedTab(state, closedTabs);
+  closedTabs = res.stack;
+  if (!res.restored) return false;
+  state = res.state;
   syncActiveView();
   broadcastState();
   return true;
@@ -746,68 +696,8 @@ function handleShortcut(event: ShortcutEvent): void {
   }
 }
 
-function parseDigitIndex(input: Input): number | null {
-  if (input.code.startsWith('Digit') && input.code.length === 6) {
-    const num = Number(input.code.charAt(5));
-    if (num >= 1 && num <= 9) return num - 1;
-  }
-  if (input.key.length === 1 && input.key >= '1' && input.key <= '9') {
-    return Number(input.key) - 1;
-  }
-  return null;
-}
-
 function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
-  if (input.type !== 'keyDown' || input.isAutoRepeat) return null;
-
-  const isMac = process.platform === 'darwin';
-  const primary = isMac ? input.meta : input.control;
-  const code = input.code;
-  const key = input.key.toLowerCase();
-
-  if (!input.meta && !input.control && !input.alt && !input.shift && input.key === 'F12') {
-    return { kind: 'devtools' };
-  }
-
-  if (primary && !input.alt && !input.shift && (!isMac || !input.control)) {
-    if (code === 'KeyT' || key === 't') return { kind: 'cmdbar-new' };
-    if (code === 'KeyL' || key === 'l') return { kind: 'cmdbar-nav' };
-    if (code === 'KeyW' || key === 'w') return { kind: 'close-tab' };
-    if (code === 'KeyR' || key === 'r') return { kind: 'reload' };
-    if (code === 'KeyS' || key === 's') return { kind: 'toggle-sidebar' };
-    if (code === 'KeyF' || key === 'f') return { kind: 'find' };
-    if (code === 'KeyG' || key === 'g') return { kind: 'find-next' };
-    if (code === 'BracketLeft' || key === '[') return { kind: 'back' };
-    if (code === 'BracketRight' || key === ']') return { kind: 'forward' };
-    const digitIndex = parseDigitIndex(input);
-    if (digitIndex !== null) return { kind: 'favorite-index', index: digitIndex };
-  }
-
-  if (primary && input.shift && !input.alt && (!isMac || !input.control)) {
-    if (code === 'KeyC' || key === 'c') return { kind: 'copy-url' };
-    if (code === 'KeyR' || key === 'r') return { kind: 'reload-hard' };
-    if (code === 'KeyW' || key === 'w') return { kind: 'close-tab-force' };
-    if (code === 'KeyT' || key === 't') return { kind: 'reopen-closed-tab' };
-    if (code === 'KeyG' || key === 'g') return { kind: 'find-prev' };
-  }
-
-  if (primary && input.alt && !input.shift && (!isMac || !input.control)) {
-    if (code === 'KeyI' || key === 'i') return { kind: 'devtools' };
-    if (code === 'ArrowLeft' || input.key === 'ArrowLeft') return { kind: 'space-prev' };
-    if (code === 'ArrowRight' || input.key === 'ArrowRight') return { kind: 'space-next' };
-  }
-
-  if (isMac && input.control && !input.meta && !input.alt && !input.shift) {
-    const digitIndex = parseDigitIndex(input);
-    if (digitIndex !== null) return { kind: 'space-index', index: digitIndex };
-  }
-
-  if (isMac && input.control && input.meta && !input.alt && !input.shift) {
-    if (code === 'ArrowLeft' || input.key === 'ArrowLeft') return { kind: 'space-prev' };
-    if (code === 'ArrowRight' || input.key === 'ArrowRight') return { kind: 'space-next' };
-  }
-
-  return null;
+  return matchShortcut(input);
 }
 
 function registerIpcHandlers(): void {

@@ -8,37 +8,16 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron';
+import { matchShortcut, type ShortcutEvent } from '../shared/shortcuts';
 import type { FindResultPayload, TabItem, TabRuntimeState } from '../shared/types';
+
+export type { ShortcutEvent };
 
 export interface ViewLayout {
   sidebarWidth: number;
   sidebarCollapsed: boolean;
   frameInset: number;
 }
-
-export type ShortcutEvent =
-  | {
-      kind:
-        | 'cmdbar-new'
-        | 'cmdbar-nav'
-        | 'close-tab'
-        | 'close-tab-force'
-        | 'reopen-closed-tab'
-        | 'reload'
-        | 'reload-hard'
-        | 'toggle-sidebar'
-        | 'copy-url'
-        | 'back'
-        | 'forward'
-        | 'devtools'
-        | 'space-prev'
-        | 'space-next'
-        | 'find'
-        | 'find-next'
-        | 'find-prev';
-    }
-  | { kind: 'space-index'; index: number }
-  | { kind: 'favorite-index'; index: number };
 
 export interface ViewManagerCallbacks {
   onTabMetadataUpdate: (tabId: string, patch: { title?: string; url?: string; favicon?: string }) => void;
@@ -51,71 +30,6 @@ export interface ViewManagerCallbacks {
 const DEFAULT_MAX_LIVE_VIEWS = 24;
 const VIEW_BORDER_RADIUS = 10;
 const VIEW_BACKGROUND_COLOR = '#ffffff';
-
-function matchShortcut(input: Input): ShortcutEvent | null {
-  const isMac = process.platform === 'darwin';
-  const mod = isMac ? input.meta && !input.control : input.control && !input.meta;
-  const key = input.key.toLowerCase();
-
-  if (mod && !input.alt && !input.shift) {
-    switch (key) {
-      case 't':
-        return { kind: 'cmdbar-new' };
-      case 'l':
-        return { kind: 'cmdbar-nav' };
-      case 'w':
-        return { kind: 'close-tab' };
-      case 's':
-        return { kind: 'toggle-sidebar' };
-      case 'r':
-        return { kind: 'reload' };
-      case '[':
-        return { kind: 'back' };
-      case ']':
-        return { kind: 'forward' };
-      case 'f':
-        return { kind: 'find' };
-      case 'g':
-        return { kind: 'find-next' };
-    }
-    if (/^[1-9]$/.test(key)) {
-      return { kind: 'favorite-index', index: Number(key) - 1 };
-    }
-  }
-
-  if (mod && !input.alt && input.shift) {
-    switch (key) {
-      case 'w':
-        return { kind: 'close-tab-force' };
-      case 't':
-        return { kind: 'reopen-closed-tab' };
-      case 'c':
-        return { kind: 'copy-url' };
-      case 'r':
-        return { kind: 'reload-hard' };
-      case 'g':
-        return { kind: 'find-prev' };
-    }
-  }
-
-  if (mod && input.alt) {
-    if (key === 'i' || input.code === 'KeyI') {
-      return { kind: 'devtools' };
-    }
-    if (key === 'arrowleft') {
-      return { kind: 'space-prev' };
-    }
-    if (key === 'arrowright') {
-      return { kind: 'space-next' };
-    }
-  }
-
-  if (input.control && !input.meta && !input.alt && !input.shift && /^[1-9]$/.test(key)) {
-    return { kind: 'space-index', index: Number(key) - 1 };
-  }
-
-  return null;
-}
 
 export class ViewManager {
   private readonly win: BrowserWindow;
