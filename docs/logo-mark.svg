@@ -1,0 +1,36 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256">
+  <defs>
+    <clipPath id="cClipMark"><path d="M 723.34 327.22 A 266.00 266.00 0 1 0 723.34 696.78 A 57.00 57.00 0 0 0 641.34 617.59 A 152.00 152.00 0 1 1 641.34 406.41 A 57.00 57.00 0 0 0 723.34 327.22 Z"/></clipPath>
+    <linearGradient id="titaniumMark" x1="14%" y1="6%" x2="82%" y2="94%">
+      <stop offset="0%" stop-color="#ffffff"/>
+      <stop offset="36%" stop-color="#eef5fb"/>
+      <stop offset="72%" stop-color="#cbd9e6"/>
+      <stop offset="100%" stop-color="#9ab2c6"/>
+    </linearGradient>
+    <linearGradient id="iceMark" x1="18%" y1="12%" x2="86%" y2="90%">
+      <stop offset="0%" stop-color="#b2ebff"/>
+      <stop offset="40%" stop-color="#6cb9d9"/>
+      <stop offset="80%" stop-color="#2e7ca8"/>
+      <stop offset="100%" stop-color="#1b4d70"/>
+    </linearGradient>
+    <filter id="markDrop" x="-20%" y="-20%" width="140%" height="140%">
+      <feDropShadow dx="0" dy="12" stdDeviation="12" flood-color="#06121d" flood-opacity="0.34"/>
+    </filter>
+    <filter id="markStep" x="-25%" y="-25%" width="150%" height="150%">
+      <feDropShadow dx="10" dy="16" stdDeviation="15" flood-color="#031320" flood-opacity="0.54"/>
+    </filter>
+    <filter id="markSoft" x="-25%" y="-25%" width="150%" height="150%">
+      <feGaussianBlur stdDeviation="5"/>
+    </filter>
+  </defs>
+  <g transform="translate(128 128) scale(0.415) translate(-503 -512)" filter="url(#markDrop)">
+    <g clip-path="url(#cClipMark)">
+      <rect x="200" y="200" width="660" height="640" fill="url(#iceMark)"/>
+      <path d="M 427.62 627.93 A 156.00 156.00 0 0 0 644.22 620.37" fill="none" stroke="#dcf7ff" stroke-opacity="0.52" stroke-width="14" stroke-linecap="round" filter="url(#markSoft)"/>
+      <g filter="url(#markStep)">
+        <path d="M 760 220 L 200 220 L 200 820 L 496 820 C 394 754, 340 644, 358 520 C 380 368, 514 286, 676 322 C 718 332, 748 354, 772 378 Z" fill="url(#titaniumMark)"/>
+      </g>
+      <path d="M 496 820 C 394 754, 340 644, 358 520 C 380 368, 514 286, 676 322 C 718 332, 748 354, 772 378" fill="none" stroke="#ffffff" stroke-opacity="0.55" stroke-width="3.5"/>
+    </g>
+  </g>
+</svg>
