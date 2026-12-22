@@ -61,6 +61,7 @@ let modalOverlay: ModalController | null = null;
 let pendingModalResolve: ((result: ModalResult | null) => void) | null = null;
 let lastFindQuery = '';
 let findTabId: string | null = null;
+const pendingExternalUrls: string[] = [];
 let toastSeq = 0;
 let ipcRegistered = false;
 let isQuitting = false;
@@ -391,6 +392,34 @@ function switchSpaceDelta(delta: -1 | 1): void {
   state = ops.switchSpace(state, targetSpace.id);
   syncActiveView();
   broadcastState();
+}
+
+function openExternalUrlInTab(rawUrl: string): void {
+  const trimmed = rawUrl.trim();
+  if (!/^https?:\/\//i.test(trimmed)) return;
+
+  if (!state || !mainWindow || mainWindow.isDestroyed()) {
+    pendingExternalUrls.push(trimmed);
+    return;
+  }
+
+  const created = ops.createTab(state, {
+    url: trimmed,
+    pinned: false,
+    activate: true,
+  });
+  state = created.state;
+  syncActiveView();
+  broadcastState();
+
+  if (mainWindow.isMinimized()) mainWindow.restore();
+  mainWindow.show();
+  mainWindow.focus();
+}
+
+function makeDefaultBrowser(): void {
+  app.setAsDefaultProtocolClient('http');
+  app.setAsDefaultProtocolClient('https');
 }
 
 function openActiveTabDevTools(): void {
@@ -1399,6 +1428,11 @@ function bootstrap(): void {
     });
   }
 
+  app.on('open-url', (event, url) => {
+    event.preventDefault();
+    openExternalUrlInTab(url);
+  });
+
   app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
       app.quit();
@@ -1486,9 +1520,14 @@ function bootstrap(): void {
       checkForUpdates: () => {
         checkForUpdates(true);
       },
+      makeDefaultBrowser,
     });
 
     createMainWindow(loaded.autoMigratedSummary);
+    while (pendingExternalUrls.length > 0) {
+      const nextUrl = pendingExternalUrls.shift();
+      if (nextUrl) openExternalUrlInTab(nextUrl);
+    }
     initAutoUpdater(() => mainWindow);
   });
 }

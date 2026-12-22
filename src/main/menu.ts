@@ -18,6 +18,7 @@ export interface MenuActions {
   openSidebarDevTools: () => void;
   importFromArc: () => void;
   checkForUpdates: () => void;
+  makeDefaultBrowser: () => void;
   openFindBar: () => void;
   findStep: (forward: boolean) => void;
 }
@@ -53,6 +54,10 @@ export function setupApplicationMenu(actions: MenuActions): void {
               {
                 label: 'Check for Updates…',
                 click: () => actions.checkForUpdates(),
+              },
+              {
+                label: 'Make Default Browser…',
+                click: () => actions.makeDefaultBrowser(),
               },
               { type: 'separator' },
               { role: 'services' },

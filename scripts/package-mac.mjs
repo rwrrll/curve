@@ -249,6 +249,27 @@ function main() {
   plistSet(plistPath, 'CFBundleVersion', pkg.version);
   plistSet(plistPath, 'CFBundleShortVersionString', pkg.version);
 
+  // Register http/https URL schemes so macOS lists Curve under Default web browser
+  try {
+    execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :CFBundleURLTypes', plistPath], {
+      stdio: 'ignore',
+    });
+  } catch {
+    // Key didn't exist yet
+  }
+  const urlTypeCommands = [
+    'Add :CFBundleURLTypes array',
+    'Add :CFBundleURLTypes:0 dict',
+    'Add :CFBundleURLTypes:0:CFBundleURLName string "Web URL"',
+    'Add :CFBundleURLTypes:0:CFBundleTypeRole string "Viewer"',
+    'Add :CFBundleURLTypes:0:CFBundleURLSchemes array',
+    'Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string "http"',
+    'Add :CFBundleURLTypes:0:CFBundleURLSchemes:1 string "https"',
+  ];
+  for (const cmd of urlTypeCommands) {
+    execFileSync('/usr/libexec/PlistBuddy', ['-c', cmd, plistPath], { stdio: 'ignore' });
+  }
+
   console.log(`Codesigning app bundle with identity: ${SIGN_IDENTITY}`);
   codesignBundle(appBundleDest, SIGN_IDENTITY);
 
