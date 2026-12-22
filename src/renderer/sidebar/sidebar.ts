@@ -1133,219 +1133,77 @@ function createModalFooter(
 }
 
 function openSpaceModal(mode: 'create' | 'edit', space?: Space): void {
-  const form = document.createElement('form');
-  form.className = 'modal-form';
-
-  const nameField = document.createElement('div');
-  nameField.className = 'modal-field';
-  const nameLabel = document.createElement('label');
-  nameLabel.className = 'modal-label';
-  nameLabel.textContent = 'Space Name';
-  const nameInput = document.createElement('input');
-  nameInput.type = 'text';
-  nameInput.className = 'modal-input';
-  nameInput.placeholder = 'e.g. Work, Personal, Research';
-  nameInput.value = mode === 'edit' && space ? space.title : '';
-  nameField.append(nameLabel, nameInput);
-
-  const colorField = document.createElement('div');
-  colorField.className = 'modal-field';
-  const colorLabel = document.createElement('label');
-  colorLabel.className = 'modal-label';
-  colorLabel.textContent = 'Accent Color';
-  const swatchGrid = document.createElement('div');
-  swatchGrid.className = 'swatch-grid';
-
-  let selectedAccent =
+  const accentHex =
     mode === 'edit' && space
       ? space.theme.accent
       : (DEFAULT_SPACE_ACCENTS[0] ?? '#6cb9d9');
-
-  const swatchButtons: HTMLButtonElement[] = [];
-  for (const hex of DEFAULT_SPACE_ACCENTS) {
-    const swatch = document.createElement('button');
-    swatch.type = 'button';
-    swatch.className = 'swatch-btn';
-    swatch.style.backgroundColor = hex;
-    swatch.title = hex;
-    swatch.setAttribute('aria-label', `Select color ${hex}`);
-    if (hex.toLowerCase() === selectedAccent.toLowerCase()) {
-      swatch.classList.add('is-selected');
-    }
-    swatch.addEventListener('click', () => {
-      selectedAccent = hex;
-      for (const b of swatchButtons) {
-        b.classList.toggle('is-selected', b === swatch);
-      }
-    });
-    swatchButtons.push(swatch);
-    swatchGrid.appendChild(swatch);
-  }
-  colorField.append(colorLabel, swatchGrid);
-
-  form.append(nameField, colorField);
-
-  if (mode === 'edit' && space) {
-    const extra = document.createElement('div');
-    extra.className = 'modal-extra-actions';
-
-    const importBtn = document.createElement('button');
-    importBtn.type = 'button';
-    importBtn.className = 'modal-action-row-btn';
-    importBtn.textContent = 'Import Spaces & Tabs from Arc';
-    importBtn.addEventListener('click', () => {
-      closeModal();
-      void window.arcSidebar.importFromArc();
-    });
-    extra.appendChild(importBtn);
-
-    if (currentSnapshot && currentSnapshot.workspace.spaces.length > 1) {
-      const deleteBtn = document.createElement('button');
-      deleteBtn.type = 'button';
-      deleteBtn.className = 'modal-action-row-btn danger';
-      deleteBtn.textContent = 'Delete Space';
-      deleteBtn.addEventListener('click', () => {
-        closeModal();
-        void window.arcSidebar.deleteSpace(space.id);
-      });
-      extra.appendChild(deleteBtn);
-    }
-
-    form.appendChild(extra);
-  }
-
-  form.appendChild(
-    createModalFooter(mode === 'create' ? 'Create Space' : 'Save', closeModal),
+  const canDelete = Boolean(
+    mode === 'edit' && space && currentSnapshot && currentSnapshot.workspace.spaces.length > 1,
   );
 
-  form.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const title = nameInput.value.trim();
-    if (!title) {
-      nameInput.focus();
-      return;
-    }
-    closeModal();
-    if (mode === 'create') {
-      void window.arcSidebar.createSpace(title, selectedAccent);
-    } else if (space) {
-      void window.arcSidebar.updateSpace(space.id, {
-        title,
-        accentHex: selectedAccent,
-      });
-    }
-  });
-
-  openModal(mode === 'create' ? 'New Space' : 'Space Settings', form);
-  window.requestAnimationFrame(() => {
-    nameInput.focus();
-    nameInput.select();
-  });
+  void window.arcSidebar
+    .openModal({
+      kind: 'space',
+      mode,
+      title: mode === 'edit' && space ? space.title : '',
+      accentHex,
+      accents: [...DEFAULT_SPACE_ACCENTS],
+      canDelete,
+    })
+    .then((result) => {
+      if (!result || result.kind !== 'space') return;
+      if (result.action === 'import-arc') {
+        void window.arcSidebar.importFromArc();
+        return;
+      }
+      if (result.action === 'delete' && space) {
+        void window.arcSidebar.deleteSpace(space.id);
+        return;
+      }
+      if (result.action === 'save') {
+        if (mode === 'create') {
+          void window.arcSidebar.createSpace(result.title, result.accentHex);
+        } else if (space) {
+          void window.arcSidebar.updateSpace(space.id, {
+            title: result.title,
+            accentHex: result.accentHex,
+          });
+        }
+      }
+    });
 }
 
 function openNewFolderModal(spaceId: string, parentFolderId?: string): void {
-  const form = document.createElement('form');
-  form.className = 'modal-form';
-
-  const field = document.createElement('div');
-  field.className = 'modal-field';
-  const label = document.createElement('label');
-  label.className = 'modal-label';
-  label.textContent = parentFolderId ? 'Subfolder Name' : 'Folder Name';
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'modal-input';
-  input.placeholder = 'e.g. Docs, Projects, Reading';
-  field.append(label, input);
-
-  form.append(field, createModalFooter('Create Folder', closeModal));
-
-  form.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const title = input.value.trim();
-    if (!title) {
-      input.focus();
-      return;
-    }
-    closeModal();
-    void window.arcSidebar.createFolder(spaceId, title, parentFolderId);
-  });
-
-  openModal(parentFolderId ? 'New Subfolder' : 'New Folder', form);
-  window.requestAnimationFrame(() => input.focus());
+  void window.arcSidebar
+    .openModal({ kind: 'folder', isSubfolder: Boolean(parentFolderId) })
+    .then((result) => {
+      if (!result || result.kind !== 'folder') return;
+      void window.arcSidebar.createFolder(spaceId, result.title, parentFolderId);
+    });
 }
 
 function openNewTabInFolderModal(spaceId: string, folder: FolderItem): void {
-  const form = document.createElement('form');
-  form.className = 'modal-form';
-
-  const field = document.createElement('div');
-  field.className = 'modal-field';
-  const label = document.createElement('label');
-  label.className = 'modal-label';
-  label.textContent = `URL or search for "${folder.title}"`;
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'modal-input';
-  input.placeholder = 'https://example.com or search query';
-  field.append(label, input);
-
-  form.append(field, createModalFooter('Add Tab', closeModal));
-
-  form.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const raw = input.value.trim();
-    if (!raw) {
-      input.focus();
-      return;
-    }
-    const searchEngine = currentSnapshot?.workspace.searchEngineUrl;
-    const resolved = resolveNavigationInput(raw, searchEngine);
-    closeModal();
-    void window.arcSidebar.createTab(resolved.url, {
-      pinned: true,
-      folderId: folder.id,
-      spaceId,
+  void window.arcSidebar
+    .openModal({ kind: 'tab-in-folder', folderTitle: folder.title })
+    .then((result) => {
+      if (!result || result.kind !== 'tab-in-folder') return;
+      const searchEngine = currentSnapshot?.workspace.searchEngineUrl;
+      const resolved = resolveNavigationInput(result.rawInput, searchEngine);
+      void window.arcSidebar.createTab(resolved.url, {
+        pinned: true,
+        folderId: folder.id,
+        spaceId,
+      });
     });
-  });
-
-  openModal('New Tab in Folder', form);
-  window.requestAnimationFrame(() => input.focus());
 }
 
 function openRenameItemModal(tab: TabItem): void {
-  const form = document.createElement('form');
-  form.className = 'modal-form';
-
-  const field = document.createElement('div');
-  field.className = 'modal-field';
-  const label = document.createElement('label');
-  label.className = 'modal-label';
-  label.textContent = 'Tab Name';
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'modal-input';
-  input.value = tab.customTitle || tab.title;
-  field.append(label, input);
-
-  form.append(field, createModalFooter('Rename', closeModal));
-
-  form.addEventListener('submit', (ev) => {
-    ev.preventDefault();
-    const title = input.value.trim();
-    if (!title) {
-      input.focus();
-      return;
-    }
-    closeModal();
-    void window.arcSidebar.renameItem(tab.id, title);
-  });
-
-  openModal('Rename Favorite', form);
-  window.requestAnimationFrame(() => {
-    input.focus();
-    input.select();
-  });
+  void window.arcSidebar
+    .openModal({ kind: 'rename-tab', currentTitle: tab.customTitle || tab.title })
+    .then((result) => {
+      if (!result || result.kind !== 'rename-tab') return;
+      void window.arcSidebar.renameItem(tab.id, result.title);
+    });
 }
 
 /* ===========================

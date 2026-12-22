@@ -22,6 +22,8 @@ import {
   type CommandBarAction,
   type CommandBarMode,
   type DropTarget,
+  type ModalOpenPayload,
+  type ModalResult,
   type NativeContextMenuItem,
   type TabItem,
   type WorkspaceState,
@@ -36,6 +38,7 @@ import {
 } from './arc-session-migrator';
 import { CommandBarController } from './command-bar-view';
 import { FindBarController } from './find-bar-view';
+import { ModalController } from './modal-view';
 import { setupApplicationMenu } from './menu';
 import { WorkspaceStore } from './store';
 import { ViewManager, type ShortcutEvent, type ViewLayout } from './view-manager';
@@ -53,6 +56,8 @@ let mainWindow: BrowserWindow | null = null;
 let viewManager: ViewManager | null = null;
 let commandBar: CommandBarController | null = null;
 let findBar: FindBarController | null = null;
+let modalOverlay: ModalController | null = null;
+let pendingModalResolve: ((result: ModalResult | null) => void) | null = null;
 let lastFindQuery = '';
 let findTabId: string | null = null;
 let toastSeq = 0;
@@ -1040,6 +1045,33 @@ function registerIpcHandlers(): void {
     },
   );
 
+  ipcMain.handle(IPC.OPEN_MODAL, (_ev, payload: ModalOpenPayload): Promise<ModalResult | null> => {
+    if (!modalOverlay) return Promise.resolve(null);
+    if (pendingModalResolve) {
+      pendingModalResolve(null);
+      pendingModalResolve = null;
+    }
+    const overlay = modalOverlay;
+    return new Promise<ModalResult | null>((resolve) => {
+      pendingModalResolve = resolve;
+      overlay.open(payload);
+    });
+  });
+
+  ipcMain.handle(IPC.MODAL_SUBMIT, (_ev, result: ModalResult): void => {
+    modalOverlay?.close();
+    const resolve = pendingModalResolve;
+    pendingModalResolve = null;
+    resolve?.(result);
+  });
+
+  ipcMain.handle(IPC.MODAL_CANCEL, (): void => {
+    modalOverlay?.close();
+    const resolve = pendingModalResolve;
+    pendingModalResolve = null;
+    resolve?.(null);
+  });
+
   ipcMain.handle(IPC.FIND_QUERY, (_event, text: string): void => {
     lastFindQuery = text;
     if (state?.activeTabId) {
@@ -1225,12 +1257,20 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
   );
   findBar = fb;
 
+  const mo = new ModalController(
+    win,
+    path.join(__dirname, '../preload/modal-preload.js'),
+    path.join(__dirname, '../renderer/modal/index.html'),
+  );
+  modalOverlay = mo;
+
   vm.setLayout(getLayout(state));
 
   win.on('resize', () => {
     if (!state) return;
     viewManager?.setLayout(getLayout(state));
     commandBar?.updateBounds();
+    modalOverlay?.updateBounds();
     if (viewManager) {
       findBar?.updateBounds(viewManager.getViewportBounds());
     }
@@ -1300,6 +1340,14 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     if (findBar === fb) {
       fb.destroy();
       findBar = null;
+    }
+    if (modalOverlay === mo) {
+      mo.destroy();
+      modalOverlay = null;
+    }
+    if (pendingModalResolve) {
+      pendingModalResolve(null);
+      pendingModalResolve = null;
     }
     if (viewManager === vm) {
       vm.destroyAll();
@@ -1383,6 +1431,10 @@ function bootstrap(): void {
     if (findBar) {
       findBar.destroy();
       findBar = null;
+    }
+    if (modalOverlay) {
+      modalOverlay.destroy();
+      modalOverlay = null;
     }
     if (viewManager) {
       viewManager.destroyAll();

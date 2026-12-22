@@ -82,6 +82,21 @@ async function buildApp() {
     );
   }
 
+  if (fs.existsSync('src/preload/modal-preload.ts')) {
+    jobs.push(
+      esbuild.build({
+        entryPoints: ['src/preload/modal-preload.ts'],
+        outfile: 'dist/preload/modal-preload.js',
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        target: 'node22',
+        external: ['electron'],
+        sourcemap: true,
+      })
+    );
+  }
+
   if (fs.existsSync('src/preload/tab-preload.ts')) {
     jobs.push(
       esbuild.build({
@@ -130,6 +145,20 @@ async function buildApp() {
       esbuild.build({
         entryPoints: ['src/renderer/findbar/findbar.ts'],
         outfile: 'dist/renderer/findbar/findbar.js',
+        bundle: true,
+        platform: 'browser',
+        format: 'iife',
+        target: 'chrome134',
+        sourcemap: true,
+      })
+    );
+  }
+
+  if (fs.existsSync('src/renderer/modal/modal.ts')) {
+    jobs.push(
+      esbuild.build({
+        entryPoints: ['src/renderer/modal/modal.ts'],
+        outfile: 'dist/renderer/modal/modal.js',
         bundle: true,
         platform: 'browser',
         format: 'iife',

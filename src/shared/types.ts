@@ -180,6 +180,12 @@ export const IPC = {
   IMPORT_FROM_ARC: 'arc:import-from-arc',
   OPEN_DEVTOOLS: 'arc:open-devtools',
   SHOW_CONTEXT_MENU: 'arc:show-context-menu',
+  OPEN_MODAL: 'arc:open-modal',
+
+  // Modal Overlay <-> Main
+  MODAL_OPEN: 'arc:modal-open',
+  MODAL_SUBMIT: 'arc:modal-submit',
+  MODAL_CANCEL: 'arc:modal-cancel',
 
   // Command Bar Overlay <-> Main
   CMDBAR_OPEN: 'arc:cmdbar-open',
@@ -202,6 +208,42 @@ export interface NativeContextMenuItem {
   type?: 'normal' | 'separator';
   enabled?: boolean;
   submenu?: NativeContextMenuItem[];
+}
+
+export type ModalOpenPayload =
+  | {
+      kind: 'space';
+      mode: 'create' | 'edit';
+      title: string;
+      accentHex: string;
+      accents: string[];
+      canDelete: boolean;
+    }
+  | {
+      kind: 'folder';
+      isSubfolder: boolean;
+    }
+  | {
+      kind: 'tab-in-folder';
+      folderTitle: string;
+    }
+  | {
+      kind: 'rename-tab';
+      currentTitle: string;
+    };
+
+export type ModalResult =
+  | { kind: 'space'; action: 'save'; title: string; accentHex: string }
+  | { kind: 'space'; action: 'import-arc' }
+  | { kind: 'space'; action: 'delete' }
+  | { kind: 'folder'; title: string }
+  | { kind: 'tab-in-folder'; rawInput: string }
+  | { kind: 'rename-tab'; title: string };
+
+export interface ModalBridge {
+  onOpen(cb: (payload: ModalOpenPayload) => void): () => void;
+  submit(result: ModalResult): Promise<void>;
+  cancel(): Promise<void>;
 }
 
 export interface FindResultPayload {
@@ -252,6 +294,7 @@ export interface SidebarBridge {
   importFromArc(): Promise<ArcMigrationSummary | null>;
   openDevTools(): Promise<void>;
   showContextMenu(items: NativeContextMenuItem[]): Promise<string | null>;
+  openModal(payload: ModalOpenPayload): Promise<ModalResult | null>;
 }
 
 export interface CommandBarBridge {
