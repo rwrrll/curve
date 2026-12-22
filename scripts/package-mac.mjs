@@ -241,8 +241,18 @@ function main() {
   console.log('Generating macOS app icon...');
   buildIcns(path.join(resourcesDir, 'electron.icns'));
 
+  // Rename Contents/MacOS/Electron -> Contents/MacOS/Curve so Electron sets app.isPackaged = true
+  // (required for Squirrel.Mac autoUpdater) and Activity Monitor displays "Curve".
+  const macOsDir = path.join(appBundleDest, 'Contents', 'MacOS');
+  const electronBin = path.join(macOsDir, 'Electron');
+  const appBin = path.join(macOsDir, APP_NAME);
+  if (fs.existsSync(electronBin)) {
+    fs.renameSync(electronBin, appBin);
+  }
+
   console.log('Updating Info.plist...');
   const plistPath = path.join(appBundleDest, 'Contents', 'Info.plist');
+  plistSet(plistPath, 'CFBundleExecutable', `"${APP_NAME}"`);
   plistSet(plistPath, 'CFBundleName', `"${APP_NAME}"`);
   plistSet(plistPath, 'CFBundleDisplayName', `"${APP_NAME}"`);
   plistSet(plistPath, 'CFBundleIdentifier', BUNDLE_ID);
