@@ -67,6 +67,21 @@ async function buildApp() {
     );
   }
 
+  if (fs.existsSync('src/preload/findbar-preload.ts')) {
+    jobs.push(
+      esbuild.build({
+        entryPoints: ['src/preload/findbar-preload.ts'],
+        outfile: 'dist/preload/findbar-preload.js',
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        target: 'node22',
+        external: ['electron'],
+        sourcemap: true,
+      })
+    );
+  }
+
   if (fs.existsSync('src/renderer/sidebar/sidebar.ts')) {
     jobs.push(
       esbuild.build({
@@ -86,6 +101,20 @@ async function buildApp() {
       esbuild.build({
         entryPoints: ['src/renderer/commandbar/commandbar.ts'],
         outfile: 'dist/renderer/commandbar/commandbar.js',
+        bundle: true,
+        platform: 'browser',
+        format: 'iife',
+        target: 'chrome134',
+        sourcemap: true,
+      })
+    );
+  }
+
+  if (fs.existsSync('src/renderer/findbar/findbar.ts')) {
+    jobs.push(
+      esbuild.build({
+        entryPoints: ['src/renderer/findbar/findbar.ts'],
+        outfile: 'dist/renderer/findbar/findbar.js',
         bundle: true,
         platform: 'browser',
         format: 'iife',

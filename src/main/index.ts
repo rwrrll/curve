@@ -31,6 +31,7 @@ import {
   scheduleArcStorageMigration,
 } from './arc-session-migrator';
 import { CommandBarController } from './command-bar-view';
+import { FindBarController } from './find-bar-view';
 import { setupApplicationMenu } from './menu';
 import { WorkspaceStore } from './store';
 import { ViewManager, type ShortcutEvent, type ViewLayout } from './view-manager';
@@ -47,6 +48,9 @@ let state: WorkspaceState | null = null;
 let mainWindow: BrowserWindow | null = null;
 let viewManager: ViewManager | null = null;
 let commandBar: CommandBarController | null = null;
+let findBar: FindBarController | null = null;
+let lastFindQuery = '';
+let findTabId: string | null = null;
 let toastSeq = 0;
 let ipcRegistered = false;
 let isQuitting = false;
@@ -104,6 +108,13 @@ function syncActiveView(): void {
   if (commandBar?.isOpen()) {
     commandBar.close();
   }
+  if (findBar?.isOpen()) {
+    findBar.close();
+  }
+  if (findTabId) {
+    viewManager.stopFindInPage(findTabId);
+    findTabId = null;
+  }
   const activeTab = getTabItem(state, state.activeTabId);
   if (activeTab) {
     viewManager.activateTab(activeTab);
@@ -118,6 +129,9 @@ function openCommandBar(mode: CommandBarMode): void {
     createMainWindow(null);
   }
   if (!commandBar) return;
+  if (findBar?.isOpen()) {
+    closeFindBar(false);
+  }
 
   let initialQuery = '';
   if (mode === 'navigate' && state.activeTabId) {
@@ -133,6 +147,41 @@ function openCommandBar(mode: CommandBarMode): void {
     activeSpaceId: state.activeSpaceId,
     workspace: state,
     runtime: viewManager?.getRuntimeMap() ?? {},
+  });
+}
+
+function openFindBar(): void {
+  if (!state?.activeTabId || !viewManager || !findBar) return;
+  if (commandBar?.isOpen()) {
+    commandBar.close();
+  }
+  findTabId = state.activeTabId;
+  findBar.open(viewManager.getViewportBounds(), lastFindQuery);
+}
+
+function closeFindBar(focusTab = true): void {
+  if (findBar?.isOpen()) {
+    findBar.close();
+  }
+  const targetTabId = findTabId ?? state?.activeTabId ?? null;
+  findTabId = null;
+  if (targetTabId) {
+    viewManager?.stopFindInPage(targetTabId);
+  }
+  if (focusTab) {
+    viewManager?.focusActiveView();
+  }
+}
+
+function findStep(forward: boolean): void {
+  if (!state?.activeTabId || !lastFindQuery) return;
+  if (!findBar?.isOpen()) {
+    openFindBar();
+  }
+  findTabId = state.activeTabId;
+  viewManager?.findInPage(state.activeTabId, lastFindQuery, {
+    forward,
+    findNext: true,
   });
 }
 
@@ -175,6 +224,9 @@ function toggleSidebar(): void {
     },
   };
   viewManager?.setLayout(getLayout(state));
+  if (viewManager) {
+    findBar?.updateBounds(viewManager.getViewportBounds());
+  }
   broadcastState();
 }
 
@@ -518,6 +570,15 @@ function handleShortcut(event: ShortcutEvent): void {
     case 'space-index':
       switchSpaceByIndex(event.index);
       break;
+    case 'find':
+      openFindBar();
+      break;
+    case 'find-next':
+      findStep(true);
+      break;
+    case 'find-prev':
+      findStep(false);
+      break;
   }
 }
 
@@ -550,6 +611,8 @@ function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
     if (code === 'KeyW' || key === 'w') return { kind: 'close-tab' };
     if (code === 'KeyR' || key === 'r') return { kind: 'reload' };
     if (code === 'KeyS' || key === 's') return { kind: 'toggle-sidebar' };
+    if (code === 'KeyF' || key === 'f') return { kind: 'find' };
+    if (code === 'KeyG' || key === 'g') return { kind: 'find-next' };
     if (code === 'BracketLeft' || key === '[') return { kind: 'back' };
     if (code === 'BracketRight' || key === ']') return { kind: 'forward' };
     const digitIndex = parseDigitIndex(input);
@@ -560,6 +623,7 @@ function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
     if (code === 'KeyC' || key === 'c') return { kind: 'copy-url' };
     if (code === 'KeyR' || key === 'r') return { kind: 'reload-hard' };
     if (code === 'KeyW' || key === 'w') return { kind: 'close-tab-force' };
+    if (code === 'KeyG' || key === 'g') return { kind: 'find-prev' };
   }
 
   if (primary && input.alt && !input.shift && (!isMac || !input.control)) {
@@ -778,6 +842,9 @@ function registerIpcHandlers(): void {
       },
     };
     viewManager?.setLayout(getLayout(state));
+    if (viewManager) {
+      findBar?.updateBounds(viewManager.getViewportBounds());
+    }
     broadcastState();
   });
 
@@ -795,6 +862,27 @@ function registerIpcHandlers(): void {
 
   ipcMain.handle(IPC.OPEN_DEVTOOLS, (): void => {
     openActiveTabDevTools();
+  });
+
+  ipcMain.handle(IPC.FIND_QUERY, (_event, text: string): void => {
+    lastFindQuery = text;
+    if (state?.activeTabId) {
+      if (!text) {
+        viewManager?.stopFindInPage(state.activeTabId);
+        findBar?.sendResult({ activeMatchOrdinal: 0, matches: 0, finalUpdate: true });
+      } else {
+        findTabId = state.activeTabId;
+        viewManager?.findInPage(state.activeTabId, text, { forward: true, findNext: false });
+      }
+    }
+  });
+
+  ipcMain.handle(IPC.FIND_STEP, (_event, forward: boolean): void => {
+    findStep(forward);
+  });
+
+  ipcMain.handle(IPC.FIND_CLOSE, (): void => {
+    closeFindBar(true);
   });
 
   ipcMain.handle(IPC.CMDBAR_ACTION, (_event, action: CommandBarAction): void => {
@@ -929,6 +1017,11 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     onShortcut: (event) => {
       handleShortcut(event);
     },
+    onFindResult: (tabId, result) => {
+      if (state?.activeTabId === tabId && findBar?.isOpen()) {
+        findBar.sendResult(result);
+      }
+    },
   });
   viewManager = vm;
 
@@ -939,20 +1032,46 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
   );
   commandBar = cb;
 
+  const fb = new FindBarController(
+    win,
+    path.join(__dirname, '../preload/findbar-preload.js'),
+    path.join(__dirname, '../renderer/findbar/index.html'),
+  );
+  findBar = fb;
+
   vm.setLayout(getLayout(state));
 
   win.on('resize', () => {
     if (!state) return;
     viewManager?.setLayout(getLayout(state));
     commandBar?.updateBounds();
+    if (viewManager) {
+      findBar?.updateBounds(viewManager.getViewportBounds());
+    }
+  });
+
+  win.on('swipe', (_event, direction) => {
+    if (!state?.activeTabId) return;
+    if (direction === 'right') {
+      viewManager?.goBack(state.activeTabId);
+    } else if (direction === 'left') {
+      viewManager?.goForward(state.activeTabId);
+    }
   });
 
   win.webContents.on('before-input-event', (event, input) => {
-    if (input.type === 'keyDown' && input.key === 'Escape' && commandBar?.isOpen()) {
-      event.preventDefault();
-      commandBar.close();
-      viewManager?.focusActiveView();
-      return;
+    if (input.type === 'keyDown' && input.key === 'Escape') {
+      if (commandBar?.isOpen()) {
+        event.preventDefault();
+        commandBar.close();
+        viewManager?.focusActiveView();
+        return;
+      }
+      if (findBar?.isOpen()) {
+        event.preventDefault();
+        closeFindBar(true);
+        return;
+      }
     }
 
     const shortcut = mapSidebarInputToShortcut(input);
@@ -992,6 +1111,10 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
       cb.destroy();
       commandBar = null;
     }
+    if (findBar === fb) {
+      fb.destroy();
+      findBar = null;
+    }
     if (viewManager === vm) {
       vm.destroyAll();
       viewManager = null;
@@ -1007,6 +1130,8 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
 }
 
 function bootstrap(): void {
+  app.commandLine.appendSwitch('enable-features', 'OverscrollHistoryNavigation');
+
   const customDataDir = process.env.CURVE_DATA_DIR?.trim();
   if (customDataDir) {
     app.setPath('userData', path.resolve(customDataDir));
@@ -1069,6 +1194,10 @@ function bootstrap(): void {
       commandBar.destroy();
       commandBar = null;
     }
+    if (findBar) {
+      findBar.destroy();
+      findBar = null;
+    }
     if (viewManager) {
       viewManager.destroyAll();
       viewManager = null;
@@ -1091,6 +1220,8 @@ function bootstrap(): void {
 
     setupApplicationMenu({
       openCommandBar,
+      openFindBar,
+      findStep,
       closeCurrentTab,
       reloadCurrentTab,
       goBack: goBackCurrentTab,

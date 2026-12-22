@@ -183,7 +183,28 @@ export const IPC = {
   // Command Bar Overlay <-> Main
   CMDBAR_OPEN: 'arc:cmdbar-open',
   CMDBAR_ACTION: 'arc:cmdbar-action',
+
+  // Find Bar Overlay <-> Main
+  FIND_OPEN: 'arc:find-open',
+  FIND_RESULT: 'arc:find-result',
+  FIND_QUERY: 'arc:find-query',
+  FIND_STEP: 'arc:find-step',
+  FIND_CLOSE: 'arc:find-close',
 } as const;
+
+export interface FindResultPayload {
+  activeMatchOrdinal: number;
+  matches: number;
+  finalUpdate: boolean;
+}
+
+export interface FindBarBridge {
+  onOpen(cb: (initialQuery: string) => void): () => void;
+  onResult(cb: (result: FindResultPayload) => void): () => void;
+  query(text: string): Promise<void>;
+  step(forward: boolean): Promise<void>;
+  close(): Promise<void>;
+}
 
 export interface SidebarBridge {
   getSnapshot(): Promise<AppSnapshot>;

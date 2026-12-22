@@ -1,0 +1,116 @@
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html,
+body {
+  background: transparent;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI',
+    Roboto, sans-serif;
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+
+#find-pill {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  padding: 0 8px 0 12px;
+  margin: 4px 6px 8px;
+  border-radius: 12px;
+  background: rgba(24, 27, 35, 0.94);
+  backdrop-filter: blur(20px);
+  -webkit-backdrop-filter: blur(20px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.42);
+  color: rgba(255, 255, 255, 0.92);
+}
+
+.search-icon {
+  flex: 0 0 auto;
+  color: rgba(255, 255, 255, 0.46);
+  pointer-events: none;
+}
+
+#find-input {
+  flex: 1 1 auto;
+  min-width: 0;
+  height: 100%;
+  border: none;
+  outline: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.94);
+  font-family: inherit;
+  font-size: 13px;
+  line-height: 1.2;
+  caret-color: #7c9cff;
+}
+
+#find-input::placeholder {
+  color: rgba(255, 255, 255, 0.38);
+}
+
+#find-input::selection {
+  background: rgba(124, 156, 255, 0.32);
+}
+
+#find-count {
+  flex: 0 0 auto;
+  font-size: 11.5px;
+  font-variant-numeric: tabular-nums;
+  color: rgba(255, 255, 255, 0.52);
+  padding: 0 4px;
+  white-space: nowrap;
+}
+
+#find-count:empty {
+  display: none;
+}
+
+#find-count.no-matches {
+  color: rgba(248, 113, 113, 0.92);
+}
+
+.divider {
+  flex: 0 0 auto;
+  width: 1px;
+  height: 18px;
+  margin: 0 2px;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.nav-btn {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.72);
+  cursor: pointer;
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.nav-btn:hover {
+  background: rgba(255, 255, 255, 0.1);
+  color: rgba(255, 255, 255, 0.96);
+}
+
+.nav-btn:active {
+  background: rgba(255, 255, 255, 0.16);
+}
+
+.nav-btn:focus-visible {
+  outline: 1.5px solid rgba(124, 156, 255, 0.8);
+  outline-offset: -1.5px;
+}

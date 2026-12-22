@@ -8,7 +8,7 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron';
-import type { TabItem, TabRuntimeState } from '../shared/types';
+import type { FindResultPayload, TabItem, TabRuntimeState } from '../shared/types';
 
 export interface ViewLayout {
   sidebarWidth: number;
@@ -31,7 +31,10 @@ export type ShortcutEvent =
         | 'forward'
         | 'devtools'
         | 'space-prev'
-        | 'space-next';
+        | 'space-next'
+        | 'find'
+        | 'find-next'
+        | 'find-prev';
     }
   | { kind: 'space-index'; index: number };
 
@@ -40,6 +43,7 @@ export interface ViewManagerCallbacks {
   onRuntimeChange: () => void;
   onOpenNewTab: (url: string, activate: boolean) => void;
   onShortcut: (event: ShortcutEvent) => void;
+  onFindResult?: (tabId: string, result: FindResultPayload) => void;
 }
 
 const DEFAULT_MAX_LIVE_VIEWS = 24;
@@ -67,6 +71,10 @@ function matchShortcut(input: Input): ShortcutEvent | null {
         return { kind: 'back' };
       case ']':
         return { kind: 'forward' };
+      case 'f':
+        return { kind: 'find' };
+      case 'g':
+        return { kind: 'find-next' };
     }
   }
 
@@ -78,6 +86,8 @@ function matchShortcut(input: Input): ShortcutEvent | null {
         return { kind: 'copy-url' };
       case 'r':
         return { kind: 'reload-hard' };
+      case 'g':
+        return { kind: 'find-prev' };
     }
   }
 
@@ -244,6 +254,29 @@ export class ViewManager {
     return this.activeTabId;
   }
 
+  getViewportBounds(): Rectangle {
+    return this.computeBounds();
+  }
+
+  findInPage(tabId: string, text: string, options?: { forward?: boolean; findNext?: boolean }): void {
+    if (!text) {
+      this.stopFindInPage(tabId);
+      return;
+    }
+    const wc = this.getLiveWebContents(tabId);
+    if (!wc) return;
+    wc.findInPage(text, {
+      forward: options?.forward ?? true,
+      findNext: options?.findNext ?? false,
+    });
+  }
+
+  stopFindInPage(tabId: string): void {
+    const wc = this.getLiveWebContents(tabId);
+    if (!wc) return;
+    wc.stopFindInPage('clearSelection');
+  }
+
   getRuntimeMap(): Record<string, TabRuntimeState> {
     const result: Record<string, TabRuntimeState> = {};
     for (const [id, state] of this.runtime) {
@@ -349,6 +382,15 @@ export class ViewManager {
         this.callbacks.onRuntimeChange();
       }
     });
+
+    wc.on('found-in-page', (_event, result) => {
+      this.callbacks.onFindResult?.(tabId, {
+        activeMatchOrdinal: result.activeMatchOrdinal,
+        matches: result.matches,
+        finalUpdate: result.finalUpdate,
+      });
+    });
+
 
     wc.on('did-stop-loading', () => {
       if (wc.isDestroyed()) return;

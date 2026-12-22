@@ -1,0 +1,125 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self';"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Find in Page</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="find-pill" role="search" aria-label="Find in page">
+      <svg
+        class="search-icon"
+        width="14"
+        height="14"
+        viewBox="0 0 16 16"
+        fill="none"
+        aria-hidden="true"
+      >
+        <circle
+          cx="7"
+          cy="7"
+          r="4.75"
+          stroke="currentColor"
+          stroke-width="1.5"
+        />
+        <path
+          d="M10.75 10.75L14 14"
+          stroke="currentColor"
+          stroke-width="1.5"
+          stroke-linecap="round"
+        />
+      </svg>
+
+      <input
+        id="find-input"
+        type="text"
+        placeholder="Find in page…"
+        autocomplete="off"
+        spellcheck="false"
+        aria-label="Find in page"
+      />
+
+      <span id="find-count" aria-live="polite"></span>
+
+      <span class="divider" aria-hidden="true"></span>
+
+      <button
+        id="btn-prev"
+        class="nav-btn"
+        type="button"
+        title="Previous (⇧↵)"
+        aria-label="Previous match"
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M4.25 9.75L8 6L11.75 9.75"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+
+      <button
+        id="btn-next"
+        class="nav-btn"
+        type="button"
+        title="Next (↵)"
+        aria-label="Next match"
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M4.25 6.25L8 10L11.75 6.25"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          />
+        </svg>
+      </button>
+
+      <button
+        id="btn-close"
+        class="nav-btn"
+        type="button"
+        title="Close (Esc)"
+        aria-label="Close find bar"
+      >
+        <svg
+          width="14"
+          height="14"
+          viewBox="0 0 16 16"
+          fill="none"
+          aria-hidden="true"
+        >
+          <path
+            d="M4.5 4.5L11.5 11.5M11.5 4.5L4.5 11.5"
+            stroke="currentColor"
+            stroke-width="1.5"
+            stroke-linecap="round"
+          />
+        </svg>
+      </button>
+    </div>
+
+    <script src="./findbar.js" defer></script>
+  </body>
+</html>

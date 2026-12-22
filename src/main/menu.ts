@@ -14,6 +14,8 @@ export interface MenuActions {
   openDevTools: () => void;
   openSidebarDevTools: () => void;
   importFromArc: () => void;
+  openFindBar: () => void;
+  findStep: (forward: boolean) => void;
 }
 
 export function setupApplicationMenu(actions: MenuActions): void {
@@ -94,6 +96,22 @@ export function setupApplicationMenu(actions: MenuActions): void {
           label: 'Copy Current URL',
           accelerator: 'CmdOrCtrl+Shift+C',
           click: () => actions.copyCurrentUrl(),
+        },
+        { type: 'separator' },
+        {
+          label: 'Find in Page…',
+          accelerator: 'CmdOrCtrl+F',
+          click: () => actions.openFindBar(),
+        },
+        {
+          label: 'Find Next',
+          accelerator: 'CmdOrCtrl+G',
+          click: () => actions.findStep(true),
+        },
+        {
+          label: 'Find Previous',
+          accelerator: 'CmdOrCtrl+Shift+G',
+          click: () => actions.findStep(false),
         },
       ],
     },
