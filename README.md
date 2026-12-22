@@ -18,32 +18,16 @@ No accounts. No cloud sync lock-in. No AI sidebars. Just your tabs on your machi
 
 ## Quick Start (macOS — ~30 seconds)
 
-### 1. Download & Open (Spaces, Folders & Tabs auto-import)
+1. Download **`Curve-0.1.1-mac-arm64.dmg`** (or `.zip`) from the [**Latest Release**](https://github.com/rwrrll/curve/releases/latest).
+2. Drag **Curve** into `/Applications` and open it.
+3. On first launch, Curve automatically detects your Arc files and pops up a migration prompt with four choices:
+   - **Migrate Everything** — imports all **Spaces** (with theme colors), **Favorites**, **Folders**, **Tabs**, plus decrypts your **Arc Cookies** (one macOS Keychain prompt for `"Arc Safe Storage"`) and copies `Local Storage`, `IndexedDB`, `Session Storage`, and `WebStorage` on a 1-second restart so you stay logged in everywhere.
+   - **Spaces & Tabs Only** — skips cookies/Keychain and brings over just your Spaces, Folders, Favorites, and Tabs.
+   - **Not Now** / **Don't Ask Again** — start clean (you can always run migration later via `⌘T` → `Migrate from Arc` or **File → Import from Arc…**).
 
-1. Download **`Curve-0.1.0-mac-arm64.dmg`** (or `.zip`) from the [**Latest Release**](https://github.com/rwrrll/curve/releases/latest).
-2. Drag **Curve** into `/Applications` and launch it.
-3. On first launch, Curve automatically reads `~/Library/Application Support/Arc/StorableSidebar.json` (read-only — never touches Arc's files) and imports all of your **Spaces** (with theme colors), **Favorites**, **Folders**, **Pinned tabs**, and **Unpinned tabs**.
+Curve **never** modifies anything inside `~/Library/Application Support/Arc/` and backs up existing Curve storage before copying.
 
-> **macOS Gatekeeper note:** The release binary is Developer ID–signed (`Groove Logic Limited`), not yet Apple-notarized. If macOS blocks first launch, either right-click **Curve.app → Open**, or run:
-> ```bash
-> xattr -dr com.apple.quarantine "/Applications/Curve.app"
-> ```
-
-### 2. Optional: Bring Over Your Arc Cookies & Logins Too
-
-Want to stay logged into GitHub, Gmail, Slack, etc. without re-signing into everything? Quit Curve, then run the session migrator from this repo (requires Node 22+):
-
-```bash
-git clone https://github.com/rwrrll/curve.git && cd curve
-npm install
-npm run migrate-arc-session
-```
-
-What this does (safely):
-- Backs up your existing `~/Library/Application Support/curve/` storage first.
-- Prompts macOS Keychain **once** to read `"Arc Safe Storage"`, decrypts your Arc cookies locally, and writes them into Curve's Chromium `Cookies` database.
-- Copies `Local Storage`, `IndexedDB`, `Session Storage`, and `WebStorage` (excluding stale `LOCK` files).
-- Never modifies anything in `~/Library/Application Support/Arc/`.
+*(Prefer a standalone CLI migrator? `npm run migrate-arc` and `npm run migrate-arc-session` are still included in `scripts/`.)*
 
 ---
 

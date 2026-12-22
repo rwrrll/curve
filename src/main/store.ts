@@ -1,9 +1,7 @@
 import fs from 'node:fs';
 import { clearTimeout, setTimeout } from 'node:timers';
 import {
-  getDefaultArcSidebarPath,
   getDefaultWorkspacePath,
-  importArcFromFile,
   writeWorkspaceAtomic,
 } from '../shared/arc-importer';
 import type { ArcMigrationSummary, SidebarItem, Space, WorkspaceState } from '../shared/types';
@@ -27,6 +25,8 @@ interface RawWorkspaceCandidate {
   sidebar?: unknown;
   searchEngineUrl?: unknown;
   arcMigratedAt?: unknown;
+  arcSessionMigratedAt?: unknown;
+  arcPromptDismissed?: unknown;
 }
 
 function normalizeWorkspaceState(raw: unknown): WorkspaceState | null {
@@ -102,6 +102,15 @@ function normalizeWorkspaceState(raw: unknown): WorkspaceState | null {
   if (typeof candidate.arcMigratedAt === 'number' && Number.isFinite(candidate.arcMigratedAt)) {
     state.arcMigratedAt = candidate.arcMigratedAt;
   }
+  if (
+    typeof candidate.arcSessionMigratedAt === 'number' &&
+    Number.isFinite(candidate.arcSessionMigratedAt)
+  ) {
+    state.arcSessionMigratedAt = candidate.arcSessionMigratedAt;
+  }
+  if (typeof candidate.arcPromptDismissed === 'boolean') {
+    state.arcPromptDismissed = candidate.arcPromptDismissed;
+  }
 
   return state;
 }
@@ -128,17 +137,6 @@ export class WorkspaceStore {
         if (normalized !== null) {
           return { state: normalized, autoMigratedSummary: null };
         }
-      } catch {
-        // Fall through to Arc auto-migration or fresh default workspace
-      }
-    }
-
-    const arcSidebarPath = getDefaultArcSidebarPath();
-    if (fs.existsSync(arcSidebarPath)) {
-      try {
-        const { state, summary } = importArcFromFile(arcSidebarPath);
-        writeWorkspaceAtomic(this.filePath, state);
-        return { state, autoMigratedSummary: summary };
       } catch {
         // Fall through to fresh default workspace
       }

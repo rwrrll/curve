@@ -69,6 +69,10 @@ export interface WorkspaceState {
   searchEngineUrl: string;
   /** Metadata about Arc migration */
   arcMigratedAt?: number;
+  /** Timestamp when Arc cookies/storage session migration completed */
+  arcSessionMigratedAt?: number;
+  /** User chose "Don't Ask Again" on the Arc migration auto-detect prompt */
+  arcPromptDismissed?: boolean;
 }
 
 /** Live runtime state per loaded Chromium WebContentsView (never persisted directly except title/url/favicon) */
@@ -106,6 +110,7 @@ export type CommandBarAction =
   | { kind: 'navigate'; input: string; mode: CommandBarMode }
   | { kind: 'switch-tab'; tabId: string; spaceId?: string }
   | { kind: 'switch-space'; spaceId: string }
+  | { kind: 'run-command'; command: 'migrate-arc' }
   | { kind: 'dismiss' };
 
 export interface DropTarget {
@@ -125,6 +130,17 @@ export interface ArcMigrationSummary {
   unpinnedTabsImported: number;
   foldersImported: number;
   totalTabsImported: number;
+}
+
+export interface ArcDetectionInfo {
+  hasSidebar: boolean;
+  hasCookies: boolean;
+  hasStorage: boolean;
+  sidebarPath: string;
+  profileDir: string;
+  spaceCount?: number;
+  tabCount?: number;
+  folderCount?: number;
 }
 
 /** IPC channel names shared across main and preload */

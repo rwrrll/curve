@@ -10,6 +10,7 @@ const BUNDLE_ID = 'com.groovelogic.curve';
 const args = process.argv.slice(2);
 const INSTALL_TO_APPLICATIONS = args.includes('--install');
 const MAKE_ARCHIVE = args.includes('--release');
+const NOTARIZE = args.includes('--notarize');
 
 function getArgValue(flag) {
   const idx = args.indexOf(flag);
@@ -18,6 +19,10 @@ function getArgValue(flag) {
 }
 
 const SIGN_IDENTITY = getArgValue('--sign') || process.env.CODESIGN_IDENTITY || '-';
+const KEYCHAIN_PROFILE = getArgValue('--keychain-profile') || process.env.APPLE_NOTARY_PROFILE;
+const API_KEY_PATH = getArgValue('--key') || process.env.APPLE_API_KEY_PATH;
+const API_KEY_ID = getArgValue('--key-id') || process.env.APPLE_API_KEY_ID;
+const API_ISSUER = getArgValue('--issuer') || process.env.APPLE_API_ISSUER;
 
 const rootDir = process.cwd();
 const pkg = JSON.parse(fs.readFileSync(path.join(rootDir, 'package.json'), 'utf8'));
@@ -199,6 +204,13 @@ function codesignBundle(bundlePath, identity) {
               }
             }
           }
+          const fwResourcesDir = path.join(fwPath, 'Versions', 'A', 'Resources');
+          if (fs.existsSync(fwResourcesDir)) {
+            const shipIt = path.join(fwResourcesDir, 'ShipIt');
+            if (fs.existsSync(shipIt)) {
+              execFileSync('codesign', [...baseArgs, shipIt], { stdio: 'inherit' });
+            }
+          }
           execFileSync('codesign', [...baseArgs, fwPath], { stdio: 'inherit' });
         }
       }
@@ -214,6 +226,43 @@ function codesignBundle(bundlePath, identity) {
   } else {
     execFileSync('codesign', ['--force', '--deep', '--sign', '-', bundlePath], { stdio: 'inherit' });
   }
+}
+
+function resolveNotaryAuthArgs() {
+  if (KEYCHAIN_PROFILE) {
+    return ['--keychain-profile', KEYCHAIN_PROFILE];
+  }
+  if (API_KEY_PATH && API_KEY_ID && API_ISSUER) {
+    if (!fs.existsSync(API_KEY_PATH)) {
+      console.error(`Apple API key file not found at ${API_KEY_PATH}`);
+      process.exit(1);
+    }
+    return ['--key', API_KEY_PATH, '--key-id', API_KEY_ID, '--issuer', API_ISSUER];
+  }
+  console.error(
+    'Notarization requires either --keychain-profile <name> (or APPLE_NOTARY_PROFILE) ' +
+      'or all of --key <path> (APPLE_API_KEY_PATH), --key-id <id> (APPLE_API_KEY_ID), ' +
+      'and --issuer <uuid> (APPLE_API_ISSUER).'
+  );
+  process.exit(1);
+}
+
+function notarizeArtifact(filePath, authArgs) {
+  console.log(`Submitting ${filePath} for notarization...`);
+  const out = execFileSync('xcrun', ['notarytool', 'submit', filePath, ...authArgs, '--wait'], {
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'pipe'],
+  });
+  process.stdout.write(out);
+  if (!/status:\s*Accepted/i.test(out)) {
+    throw new Error(`Notarization did not succeed for ${filePath}`);
+  }
+}
+
+function stapleArtifact(targetPath) {
+  console.log(`Stapling notarization ticket to ${targetPath}...`);
+  execFileSync('xcrun', ['stapler', 'staple', targetPath], { stdio: 'inherit' });
+  execFileSync('xcrun', ['stapler', 'validate', targetPath], { stdio: 'inherit' });
 }
 
 function buildReleaseArchives(bundlePath) {
@@ -265,6 +314,17 @@ function main() {
     process.exit(1);
   }
 
+  let notaryAuthArgs = null;
+  if (NOTARIZE) {
+    if (SIGN_IDENTITY === '-') {
+      console.error(
+        '--notarize requires a Developer ID signing identity via --sign <identity> or CODESIGN_IDENTITY (cannot use ad-hoc "-").'
+      );
+      process.exit(1);
+    }
+    notaryAuthArgs = resolveNotaryAuthArgs();
+  }
+
   fs.mkdirSync(releaseDir, { recursive: true });
   fs.rmSync(appBundleDest, { recursive: true, force: true });
 
@@ -300,9 +360,37 @@ function main() {
   console.log(`Codesigning app bundle with identity: ${SIGN_IDENTITY}`);
   codesignBundle(appBundleDest, SIGN_IDENTITY);
 
+  if (NOTARIZE) {
+    const notaryTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-notary-'));
+    const notaryZipPath = path.join(notaryTmpDir, `${APP_NAME}.zip`);
+    try {
+      console.log(`Creating temporary notarization archive ${notaryZipPath}...`);
+      execFileSync('ditto', ['-c', '-k', '--sequesterRsrc', '--keepParent', appBundleDest, notaryZipPath]);
+      notarizeArtifact(notaryZipPath, notaryAuthArgs);
+      stapleArtifact(appBundleDest);
+    } finally {
+      fs.rmSync(notaryTmpDir, { recursive: true, force: true });
+    }
+  }
+
   if (MAKE_ARCHIVE) {
     const { zipPath, dmgPath } = buildReleaseArchives(appBundleDest);
+    if (NOTARIZE) {
+      console.log(`Codesigning ${dmgPath}...`);
+      execFileSync('codesign', ['--force', '--sign', SIGN_IDENTITY, '--timestamp', dmgPath], {
+        stdio: 'inherit',
+      });
+      notarizeArtifact(dmgPath, notaryAuthArgs);
+      stapleArtifact(dmgPath);
+    }
     console.log(`Release artifacts:\n  ${dmgPath}\n  ${zipPath}`);
+  }
+
+  if (NOTARIZE) {
+    console.log(`Verifying Gatekeeper assessment for ${appBundleDest}...`);
+    execFileSync('spctl', ['--assess', '--type', 'execute', '--verbose', appBundleDest], {
+      stdio: 'inherit',
+    });
   }
 
   if (INSTALL_TO_APPLICATIONS) {

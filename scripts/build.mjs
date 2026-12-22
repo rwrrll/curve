@@ -31,7 +31,7 @@ async function buildApp() {
         platform: 'node',
         format: 'cjs',
         target: 'node22',
-        external: ['electron'],
+        external: ['electron', 'node:sqlite'],
         sourcemap: true,
       })
     );
@@ -147,6 +147,7 @@ async function buildTestFiles() {
     platform: 'node',
     format: 'cjs',
     target: 'node22',
+    external: ['electron', 'node:sqlite'],
     sourcemap: true,
   });
 }

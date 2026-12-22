@@ -40,10 +40,17 @@ type CommandBarEntry =
       kind: 'space';
       suggestion: CommandBarSuggestion;
       icon?: string;
+    }
+  | {
+      kind: 'command';
+      command: 'migrate-arc';
+      title: string;
+      subtitle: string;
     };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DEFAULT_ACCENT = '#6cb9d9';
+const MIGRATE_ARC_QUERY_RE = /arc|migrat|import|cookie/i;
 
 const backdropEl = document.getElementById('backdrop') as HTMLDivElement;
 const cardEl = document.getElementById('cmdbar-card') as HTMLElement;
@@ -101,6 +108,14 @@ function createGlobeIcon(): SVGSVGElement {
   ]);
 }
 
+function createCommandIcon(): SVGSVGElement {
+  return createSvgElement('0 0 24 24', [
+    { tag: 'path', attrs: { d: 'M12 3v12' } },
+    { tag: 'path', attrs: { d: 'M7 10l5 5 5-5' } },
+    { tag: 'path', attrs: { d: 'M5 19h14' } },
+  ]);
+}
+
 function setLeadingInputIcon(kind: 'search' | 'url'): void {
   if (currentLeadingIconKind === kind) return;
   currentLeadingIconKind = kind;
@@ -149,6 +164,15 @@ function buildEntries(payload: CommandBarOpenPayload, rawQuery: string): Command
       navKind: resolved.kind,
       resolvedUrl: resolved.url,
     });
+
+    if (MIGRATE_ARC_QUERY_RE.test(q)) {
+      entries.push({
+        kind: 'command',
+        command: 'migrate-arc',
+        title: 'Migrate from Arc…',
+        subtitle: 'Import Spaces, Folders, Tabs, Cookies & Site Storage',
+      });
+    }
   } else {
     setLeadingInputIcon(payload.mode === 'navigate' ? 'url' : 'search');
   }
@@ -190,6 +214,12 @@ function createRowIcon(entry: CommandBarEntry): HTMLSpanElement {
     iconWrap.appendChild(
       entry.navKind === 'url' ? createGlobeIcon() : createSearchIcon(),
     );
+    return iconWrap;
+  }
+
+  if (entry.kind === 'command') {
+    iconWrap.classList.add('icon-navigate');
+    iconWrap.appendChild(createCommandIcon());
     return iconWrap;
   }
 
@@ -248,6 +278,9 @@ function createRowIcon(entry: CommandBarEntry): HTMLSpanElement {
 function getActionHint(entry: CommandBarEntry): string {
   if (entry.kind === 'navigate') {
     return entry.navKind === 'url' ? 'Open URL' : 'Search';
+  }
+  if (entry.kind === 'command') {
+    return 'Run';
   }
   if (entry.kind === 'space') {
     return 'Switch Space';
@@ -338,19 +371,29 @@ function renderResults(): void {
     const titleEl = document.createElement('span');
     titleEl.className = 'row-title';
     titleEl.textContent =
-      entry.kind === 'navigate' ? entry.title : entry.suggestion.title;
+      entry.kind === 'navigate' || entry.kind === 'command'
+        ? entry.title
+        : entry.suggestion.title;
 
     const subtitleEl = document.createElement('span');
     subtitleEl.className = 'row-subtitle';
     subtitleEl.textContent =
-      entry.kind === 'navigate' ? entry.subtitle : entry.suggestion.subtitle;
+      entry.kind === 'navigate' || entry.kind === 'command'
+        ? entry.subtitle
+        : entry.suggestion.subtitle;
 
     textWrap.append(titleEl, subtitleEl);
 
     const metaWrap = document.createElement('div');
     metaWrap.className = 'row-meta';
 
-    if (entry.kind === 'tab') {
+    if (entry.kind === 'command') {
+      const activeAccent =
+        currentPayload?.workspace.spaces.find(
+          (s) => s.id === currentPayload?.activeSpaceId,
+        )?.theme.accent || DEFAULT_ACCENT;
+      metaWrap.appendChild(createSpacePill('Command', activeAccent));
+    } else if (entry.kind === 'tab') {
       const spaceLabel =
         entry.suggestion.spaceTitle ||
         (entry.suggestion.section === 'favorites' ? 'Favorites' : '');
@@ -407,6 +450,14 @@ function executeEntry(entry: CommandBarEntry): void {
       kind: 'navigate',
       input: entry.input,
       mode: entry.mode,
+    });
+    return;
+  }
+
+  if (entry.kind === 'command') {
+    dispatchAction({
+      kind: 'run-command',
+      command: entry.command,
     });
     return;
   }

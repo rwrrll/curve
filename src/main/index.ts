@@ -1,9 +1,19 @@
 import path from 'node:path';
-import { app, BrowserWindow, clipboard, ipcMain, type Input } from 'electron';
+import {
+  app,
+  BrowserWindow,
+  clipboard,
+  dialog,
+  ipcMain,
+  session,
+  type Input,
+  type MessageBoxOptions,
+} from 'electron';
 import { importArcFromFile } from '../shared/arc-importer';
 import {
   IPC,
   type AppSnapshot,
+  type ArcDetectionInfo,
   type ArcMigrationSummary,
   type CommandBarAction,
   type CommandBarMode,
@@ -13,6 +23,12 @@ import {
 } from '../shared/types';
 import { resolveNavigationInput } from '../shared/url-utils';
 import * as ops from '../shared/workspace-ops';
+import {
+  applyPendingArcStorageMigrationSync,
+  detectArcInstallation,
+  importArcCookiesIntoSession,
+  scheduleArcStorageMigration,
+} from './arc-session-migrator';
 import { CommandBarController } from './command-bar-view';
 import { setupApplicationMenu } from './menu';
 import { WorkspaceStore } from './store';
@@ -34,6 +50,8 @@ let toastSeq = 0;
 let ipcRegistered = false;
 let isQuitting = false;
 let lastWindowBg: string | null = null;
+let migrationPromptOpen = false;
+let pendingStorageMigration: { copiedDirs: string[]; backupDir: string } | null = null;
 
 function getLayout(ws: WorkspaceState): ViewLayout {
   return {
@@ -198,9 +216,37 @@ function openActiveTabDevTools(): void {
   viewManager?.openDevTools(state.activeTabId);
 }
 
-function importFromArc(): ArcMigrationSummary | null {
+function buildArcDetectionSummary(detected: ArcDetectionInfo): string {
+  const parts: string[] = [];
+  if (detected.hasSidebar) {
+    const hasCounts =
+      detected.spaceCount !== undefined ||
+      detected.folderCount !== undefined ||
+      detected.tabCount !== undefined;
+    if (hasCounts) {
+      const spaces = detected.spaceCount ?? 0;
+      const folders = detected.folderCount ?? 0;
+      const tabs = detected.tabCount ?? 0;
+      parts.push(
+        `Found ${spaces} ${spaces === 1 ? 'Space' : 'Spaces'}, ${folders} ${folders === 1 ? 'Folder' : 'Folders'}, and ${tabs} ${tabs === 1 ? 'Tab' : 'Tabs'}`,
+      );
+    } else {
+      parts.push('Found Arc Spaces & Tabs');
+    }
+  }
+  if (detected.hasCookies || detected.hasStorage) {
+    if (parts.length > 0) {
+      parts.push('plus Cookies & logged-in site storage');
+    } else {
+      parts.push('Found Arc Cookies & logged-in site storage');
+    }
+  }
+  return `${parts.join(', ')}.`;
+}
+
+function applyArcSidebarImport(sidebarPath: string): ArcMigrationSummary | null {
   try {
-    const { state: importedState, summary } = importArcFromFile();
+    const { state: importedState, summary } = importArcFromFile(sidebarPath);
 
     if (commandBar?.isOpen()) {
       commandBar.close();
@@ -224,15 +270,22 @@ function importFromArc(): ArcMigrationSummary | null {
       viewManager.deactivateCurrentView();
     }
 
-    state = importedState;
+    const mergedState: WorkspaceState = {
+      ...importedState,
+      ...(state?.arcPromptDismissed !== undefined
+        ? { arcPromptDismissed: state.arcPromptDismissed }
+        : {}),
+      ...(state?.arcSessionMigratedAt !== undefined
+        ? { arcSessionMigratedAt: state.arcSessionMigratedAt }
+        : {}),
+    };
+
+    state = mergedState;
     viewManager?.setLayout(getLayout(state));
     syncActiveView();
     store?.saveSync(state);
     broadcastState(false);
 
-    showToast(
-      `Migrated ${summary.spacesImported} spaces & ${summary.totalTabsImported} tabs from Arc`,
-    );
     return summary;
   } catch (err) {
     const code =
@@ -244,6 +297,179 @@ function importFromArc(): ArcMigrationSummary | null {
       showToast(`Failed to import from Arc: ${detail}`);
     }
     return null;
+  }
+}
+
+async function promptArcMigration(options?: {
+  automatic?: boolean;
+}): Promise<ArcMigrationSummary | null> {
+  if (migrationPromptOpen || !state) return null;
+
+  if (options?.automatic) {
+    if (
+      process.env.CURVE_SKIP_ARC_PROMPT === '1' ||
+      state.arcPromptDismissed ||
+      state.arcMigratedAt ||
+      state.arcSessionMigratedAt
+    ) {
+      return null;
+    }
+  }
+
+  migrationPromptOpen = true;
+  try {
+    const detected = detectArcInstallation();
+    if (!detected) {
+      if (!options?.automatic) {
+        showToast('No Arc browser data found on this machine');
+      }
+      return null;
+    }
+
+    const targetWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    if (options?.automatic && !targetWindow) {
+      return null;
+    }
+
+    if (commandBar?.isOpen()) {
+      commandBar.close();
+    }
+
+    const hasSessionData = detected.hasCookies || detected.hasStorage;
+    const summaryLine = buildArcDetectionSummary(detected);
+
+    const dialogOptions: MessageBoxOptions = hasSessionData
+      ? {
+          type: 'question',
+          buttons: ['Migrate Everything', 'Spaces & Tabs Only', 'Not Now', "Don't Ask Again"],
+          defaultId: 0,
+          cancelId: 2,
+          message: 'Migrate your Arc data to Curve?',
+          detail: [
+            summaryLine,
+            '"Migrate Everything" triggers one macOS Keychain prompt for "Arc Safe Storage" and restarts Curve once to copy site storage.',
+            "Arc's original files are never modified.",
+          ].join('\n'),
+        }
+      : {
+          type: 'question',
+          buttons: ['Migrate Spaces & Tabs', 'Not Now', "Don't Ask Again"],
+          defaultId: 0,
+          cancelId: 1,
+          message: 'Migrate your Arc data to Curve?',
+          detail: [summaryLine, "Arc's original files are never modified."].join('\n'),
+        };
+
+    const { response } = targetWindow
+      ? await dialog.showMessageBox(targetWindow, dialogOptions)
+      : await dialog.showMessageBox(dialogOptions);
+
+    if (!hasSessionData) {
+      if (response === 2) {
+        if (state) {
+          state = { ...state, arcPromptDismissed: true };
+          store?.saveSync(state);
+          broadcastState(false);
+        }
+        return null;
+      }
+      if (response !== 0) {
+        return null;
+      }
+      const summary = applyArcSidebarImport(detected.sidebarPath);
+      if (summary) {
+        showToast(
+          `Migrated ${summary.spacesImported} spaces & ${summary.totalTabsImported} tabs from Arc`,
+        );
+      }
+      return summary;
+    }
+
+    if (response === 3) {
+      if (state) {
+        state = { ...state, arcPromptDismissed: true };
+        store?.saveSync(state);
+        broadcastState(false);
+      }
+      return null;
+    }
+
+    if (response === 2) {
+      return null;
+    }
+
+    if (response === 1) {
+      if (!detected.hasSidebar) {
+        showToast('Arc sidebar file not found');
+        return null;
+      }
+      const summary = applyArcSidebarImport(detected.sidebarPath);
+      if (summary) {
+        showToast(
+          `Migrated ${summary.spacesImported} spaces & ${summary.totalTabsImported} tabs from Arc`,
+        );
+      }
+      return summary;
+    }
+
+    // Migrate Everything
+    let summary: ArcMigrationSummary | null = null;
+    if (detected.hasSidebar) {
+      summary = applyArcSidebarImport(detected.sidebarPath);
+    }
+
+    if (detected.hasCookies) {
+      showToast('Reading Arc cookies (approve macOS Keychain prompt)...');
+      let cookieRes: { total: number; imported: number; failed: number };
+      try {
+        cookieRes = await importArcCookiesIntoSession(
+          session.defaultSession,
+          detected.profileDir,
+        );
+      } catch {
+        showToast('Keychain access cancelled — Spaces & Tabs were imported without cookies');
+        return summary;
+      }
+
+      if (state) {
+        state = { ...state, arcSessionMigratedAt: Date.now() };
+        store?.saveSync(state);
+        broadcastState(false);
+      }
+
+      if (detected.hasStorage) {
+        try {
+          scheduleArcStorageMigration(app.getPath('userData'), detected.profileDir);
+          app.relaunch();
+          app.exit(0);
+        } catch (err) {
+          const detail = err instanceof Error ? err.message : String(err);
+          showToast(`Failed to schedule Arc storage migration: ${detail}`);
+        }
+        return summary;
+      }
+
+      showToast(`Migrated Arc spaces & ${cookieRes.imported} cookies`);
+      return summary;
+    }
+
+    if (detected.hasStorage) {
+      try {
+        scheduleArcStorageMigration(app.getPath('userData'), detected.profileDir);
+        app.relaunch();
+        app.exit(0);
+      } catch (err) {
+        const detail = err instanceof Error ? err.message : String(err);
+        showToast(`Failed to schedule Arc storage migration: ${detail}`);
+      }
+    }
+
+    return summary;
+  } catch (err) {
+    console.error('[ArcMigration] Migration prompt failed:', err);
+    return null;
+  } finally {
+    migrationPromptOpen = false;
   }
 }
 
@@ -562,8 +788,8 @@ function registerIpcHandlers(): void {
     openCommandBar(mode);
   });
 
-  ipcMain.handle(IPC.IMPORT_FROM_ARC, (): ArcMigrationSummary | null => {
-    return importFromArc();
+  ipcMain.handle(IPC.IMPORT_FROM_ARC, (): Promise<ArcMigrationSummary | null> => {
+    return promptArcMigration({ automatic: false });
   });
 
   ipcMain.handle(IPC.OPEN_DEVTOOLS, (): void => {
@@ -591,6 +817,12 @@ function registerIpcHandlers(): void {
         syncActiveView();
         viewManager?.focusActiveView();
         broadcastState();
+        break;
+      }
+      case 'run-command': {
+        if (action.command === 'migrate-arc') {
+          void promptArcMigration({ automatic: false });
+        }
         break;
       }
       case 'navigate': {
@@ -724,7 +956,15 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
 
   win.webContents.once('did-finish-load', () => {
     if (!state || win.isDestroyed()) return;
-    sendSnapshot();
+    if (pendingStorageMigration) {
+      pendingStorageMigration = null;
+      state = { ...state, arcSessionMigratedAt: Date.now() };
+      store?.saveSync(state);
+      broadcastState(false);
+      showToast('Migrated Arc logins & site storage');
+    } else {
+      sendSnapshot();
+    }
     const activeTab = getTabItem(state, state.activeTabId);
     if (activeTab) {
       viewManager?.activateTab(activeTab);
@@ -734,6 +974,9 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
         `Migrated ${autoMigratedSummary.spacesImported} spaces & ${autoMigratedSummary.totalTabsImported} tabs from Arc`,
       );
     }
+    setTimeout(() => {
+      void promptArcMigration({ automatic: true });
+    }, 400);
   });
 
   win.on('closed', () => {
@@ -759,6 +1002,11 @@ function bootstrap(): void {
   const customDataDir = process.env.CURVE_DATA_DIR?.trim();
   if (customDataDir) {
     app.setPath('userData', path.resolve(customDataDir));
+  }
+  try {
+    pendingStorageMigration = applyPendingArcStorageMigrationSync(app.getPath('userData'));
+  } catch (err) {
+    console.error('[ArcMigration] Failed to apply pending storage migration:', err);
   }
   const allowMulti = process.env.CURVE_ALLOW_MULTI === '1';
   if (!allowMulti) {
@@ -843,7 +1091,7 @@ function bootstrap(): void {
         }
       },
       importFromArc: () => {
-        importFromArc();
+        void promptArcMigration({ automatic: false });
       },
     });
 
