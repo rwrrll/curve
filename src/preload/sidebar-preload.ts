@@ -1,0 +1,88 @@
+import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import {
+  IPC,
+  type AppSnapshot,
+  type ArcMigrationSummary,
+  type CommandBarMode,
+  type DropTarget,
+  type SidebarBridge,
+} from '../shared/types';
+
+const api: SidebarBridge = {
+  getSnapshot: (): Promise<AppSnapshot> => ipcRenderer.invoke(IPC.GET_SNAPSHOT),
+
+  onStateUpdate: (cb: (snapshot: AppSnapshot) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, snapshot: AppSnapshot) => {
+      cb(snapshot);
+    };
+    ipcRenderer.on(IPC.STATE_UPDATE, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC.STATE_UPDATE, listener);
+    };
+  },
+
+  onToast: (cb: (toast: { id: number; message: string }) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, toast: { id: number; message: string }) => {
+      cb(toast);
+    };
+    ipcRenderer.on(IPC.TOAST, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC.TOAST, listener);
+    };
+  },
+
+  activateTab: (tabId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.ACTIVATE_TAB, tabId),
+  closeTab: (tabId: string, forceDelete?: boolean): Promise<void> =>
+    ipcRenderer.invoke(IPC.CLOSE_TAB, tabId, forceDelete),
+  createTab: (
+    url?: string,
+    options?: { pinned?: boolean; folderId?: string; spaceId?: string },
+  ): Promise<string> => ipcRenderer.invoke(IPC.CREATE_TAB, url, options),
+  createFolder: (spaceId: string, title: string, parentFolderId?: string): Promise<string> =>
+    ipcRenderer.invoke(IPC.CREATE_FOLDER, spaceId, title, parentFolderId),
+  renameItem: (itemId: string, title: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.RENAME_ITEM, itemId, title),
+  deleteItem: (itemId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.DELETE_ITEM, itemId),
+  toggleFolder: (folderId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.TOGGLE_FOLDER, folderId),
+  moveItem: (itemId: string, target: DropTarget): Promise<void> =>
+    ipcRenderer.invoke(IPC.MOVE_ITEM, itemId, target),
+  togglePin: (tabId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.PIN_TOGGLE, tabId),
+  moveTabToSpace: (itemId: string, targetSpaceId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.MOVE_TAB_TO_SPACE, itemId, targetSpaceId),
+  duplicateTab: (tabId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.DUPLICATE_TAB, tabId),
+  clearUnpinned: (spaceId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.CLEAR_UNPINNED, spaceId),
+
+  switchSpace: (spaceId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.SWITCH_SPACE, spaceId),
+  createSpace: (title: string, accentHex?: string): Promise<string> =>
+    ipcRenderer.invoke(IPC.CREATE_SPACE, title, accentHex),
+  updateSpace: (
+    spaceId: string,
+    patch: { title?: string; icon?: string; accentHex?: string },
+  ): Promise<void> => ipcRenderer.invoke(IPC.UPDATE_SPACE, spaceId, patch),
+  deleteSpace: (spaceId: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.DELETE_SPACE, spaceId),
+
+  navBack: (): Promise<void> => ipcRenderer.invoke(IPC.NAV_BACK),
+  navForward: (): Promise<void> => ipcRenderer.invoke(IPC.NAV_FORWARD),
+  navReload: (ignoreCache?: boolean): Promise<void> =>
+    ipcRenderer.invoke(IPC.NAV_RELOAD, ignoreCache),
+  copyUrl: (url?: string): Promise<void> => ipcRenderer.invoke(IPC.COPY_URL, url),
+
+  setSidebarWidth: (width: number): Promise<void> =>
+    ipcRenderer.invoke(IPC.SET_SIDEBAR_WIDTH, width),
+  toggleSidebar: (): Promise<void> => ipcRenderer.invoke(IPC.TOGGLE_SIDEBAR),
+  openCommandBar: (mode: CommandBarMode): Promise<void> =>
+    ipcRenderer.invoke(IPC.OPEN_COMMAND_BAR, mode),
+  importFromArc: (): Promise<ArcMigrationSummary | null> =>
+    ipcRenderer.invoke(IPC.IMPORT_FROM_ARC),
+  openDevTools: (): Promise<void> => ipcRenderer.invoke(IPC.OPEN_DEVTOOLS),
+};
+
+contextBridge.exposeInMainWorld('arcSidebar', api);

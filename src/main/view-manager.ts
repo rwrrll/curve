@@ -1,0 +1,580 @@
+import {
+  BrowserWindow,
+  Menu,
+  WebContentsView,
+  clipboard,
+  type Input,
+  type MenuItemConstructorOptions,
+  type Rectangle,
+  type WebContents,
+} from 'electron';
+import type { TabItem, TabRuntimeState } from '../shared/types';
+
+export interface ViewLayout {
+  sidebarWidth: number;
+  sidebarCollapsed: boolean;
+  frameInset: number;
+}
+
+export type ShortcutEvent =
+  | {
+      kind:
+        | 'cmdbar-new'
+        | 'cmdbar-nav'
+        | 'close-tab'
+        | 'close-tab-force'
+        | 'reload'
+        | 'reload-hard'
+        | 'toggle-sidebar'
+        | 'copy-url'
+        | 'back'
+        | 'forward'
+        | 'devtools'
+        | 'space-prev'
+        | 'space-next';
+    }
+  | { kind: 'space-index'; index: number };
+
+export interface ViewManagerCallbacks {
+  onTabMetadataUpdate: (tabId: string, patch: { title?: string; url?: string; favicon?: string }) => void;
+  onRuntimeChange: () => void;
+  onOpenNewTab: (url: string, activate: boolean) => void;
+  onShortcut: (event: ShortcutEvent) => void;
+}
+
+const DEFAULT_MAX_LIVE_VIEWS = 24;
+const VIEW_BORDER_RADIUS = 10;
+const VIEW_BACKGROUND_COLOR = '#181a1f';
+
+function matchShortcut(input: Input): ShortcutEvent | null {
+  const isMac = process.platform === 'darwin';
+  const mod = isMac ? input.meta && !input.control : input.control && !input.meta;
+  const key = input.key.toLowerCase();
+
+  if (mod && !input.alt && !input.shift) {
+    switch (key) {
+      case 't':
+        return { kind: 'cmdbar-new' };
+      case 'l':
+        return { kind: 'cmdbar-nav' };
+      case 'w':
+        return { kind: 'close-tab' };
+      case 's':
+        return { kind: 'toggle-sidebar' };
+      case 'r':
+        return { kind: 'reload' };
+      case '[':
+        return { kind: 'back' };
+      case ']':
+        return { kind: 'forward' };
+    }
+  }
+
+  if (mod && !input.alt && input.shift) {
+    switch (key) {
+      case 'w':
+        return { kind: 'close-tab-force' };
+      case 'c':
+        return { kind: 'copy-url' };
+      case 'r':
+        return { kind: 'reload-hard' };
+    }
+  }
+
+  if (mod && input.alt) {
+    if (key === 'i' || input.code === 'KeyI') {
+      return { kind: 'devtools' };
+    }
+    if (key === 'arrowleft') {
+      return { kind: 'space-prev' };
+    }
+    if (key === 'arrowright') {
+      return { kind: 'space-next' };
+    }
+  }
+
+  if (input.control && !input.meta && !input.alt && !input.shift && /^[1-9]$/.test(key)) {
+    return { kind: 'space-index', index: Number(key) - 1 };
+  }
+
+  return null;
+}
+
+export class ViewManager {
+  private readonly win: BrowserWindow;
+  private readonly callbacks: ViewManagerCallbacks;
+  private readonly views = new Map<string, WebContentsView>();
+  private readonly runtime = new Map<string, TabRuntimeState>();
+  private lruOrder: string[] = [];
+  private activeTabId: string | null = null;
+  private mountedView: WebContentsView | null = null;
+  private layout: ViewLayout = { sidebarWidth: 244, sidebarCollapsed: false, frameInset: 8 };
+  private readonly maxLiveViews: number;
+
+  constructor(win: BrowserWindow, callbacks: ViewManagerCallbacks, options?: { maxLiveViews?: number }) {
+    this.win = win;
+    this.callbacks = callbacks;
+    this.maxLiveViews = Math.max(1, options?.maxLiveViews ?? DEFAULT_MAX_LIVE_VIEWS);
+  }
+
+  setLayout(layout: ViewLayout): void {
+    this.layout = { ...layout };
+    if (this.mountedView && !this.win.isDestroyed() && !this.mountedView.webContents.isDestroyed()) {
+      this.mountedView.setBounds(this.computeBounds());
+    }
+  }
+
+  activateTab(tab: TabItem): void {
+    if (this.win.isDestroyed()) return;
+
+    const view = this.getOrCreateView(tab);
+    this.touchLru(tab.id);
+    this.evictIfNeeded(tab.id);
+
+    if (this.mountedView && this.mountedView !== view) {
+      this.win.contentView.removeChildView(this.mountedView);
+    }
+
+    view.setBounds(this.computeBounds());
+
+    if (this.mountedView !== view) {
+      this.win.contentView.addChildView(view);
+    }
+
+    this.mountedView = view;
+    this.activeTabId = tab.id;
+    this.callbacks.onRuntimeChange();
+  }
+
+  deactivateCurrentView(): void {
+    if (this.mountedView && !this.win.isDestroyed()) {
+      this.win.contentView.removeChildView(this.mountedView);
+    }
+    this.mountedView = null;
+    this.activeTabId = null;
+    this.callbacks.onRuntimeChange();
+  }
+
+  navigateTab(tabId: string, url: string, fallbackTab?: TabItem): void {
+    const existing = this.views.get(tabId);
+    if (existing && !existing.webContents.isDestroyed()) {
+      const state = this.runtime.get(tabId);
+      if (state) {
+        state.currentUrl = url;
+        state.loading = true;
+      }
+      this.touchLru(tabId);
+      void existing.webContents.loadURL(url).catch(() => {});
+      this.callbacks.onRuntimeChange();
+      return;
+    }
+
+    if (!fallbackTab) return;
+
+    const targetTab: TabItem = { ...fallbackTab, url };
+    if (this.activeTabId === tabId) {
+      this.activateTab(targetTab);
+    } else {
+      this.getOrCreateView(targetTab);
+      this.touchLru(tabId);
+      this.evictIfNeeded(tabId);
+      this.callbacks.onRuntimeChange();
+    }
+  }
+
+  unloadTab(tabId: string): void {
+    if (this.disposeTab(tabId)) {
+      this.callbacks.onRuntimeChange();
+    }
+  }
+
+  unloadTabs(tabIds: string[]): void {
+    let changed = false;
+    for (const tabId of tabIds) {
+      if (this.disposeTab(tabId)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.callbacks.onRuntimeChange();
+    }
+  }
+
+  goBack(tabId: string): void {
+    const wc = this.getLiveWebContents(tabId);
+    if (wc && wc.navigationHistory.canGoBack()) {
+      wc.navigationHistory.goBack();
+    }
+  }
+
+  goForward(tabId: string): void {
+    const wc = this.getLiveWebContents(tabId);
+    if (wc && wc.navigationHistory.canGoForward()) {
+      wc.navigationHistory.goForward();
+    }
+  }
+
+  reload(tabId: string, ignoreCache = false): void {
+    const wc = this.getLiveWebContents(tabId);
+    if (!wc) return;
+    if (ignoreCache) {
+      wc.reloadIgnoringCache();
+    } else {
+      wc.reload();
+    }
+  }
+
+  openDevTools(tabId: string): void {
+    const wc = this.getLiveWebContents(tabId);
+    if (!wc) return;
+    if (wc.isDevToolsOpened()) {
+      wc.devToolsWebContents?.focus();
+    } else {
+      wc.openDevTools({ mode: 'detach' });
+    }
+  }
+
+  focusActiveView(): void {
+    if (this.mountedView && !this.mountedView.webContents.isDestroyed()) {
+      this.mountedView.webContents.focus();
+    }
+  }
+
+  getActiveTabId(): string | null {
+    return this.activeTabId;
+  }
+
+  getRuntimeMap(): Record<string, TabRuntimeState> {
+    const result: Record<string, TabRuntimeState> = {};
+    for (const [id, state] of this.runtime) {
+      result[id] = { ...state };
+    }
+    return result;
+  }
+
+  getRuntimeFor(tabId: string): TabRuntimeState | undefined {
+    const state = this.runtime.get(tabId);
+    return state ? { ...state } : undefined;
+  }
+
+  destroyAll(): void {
+    if (this.mountedView && !this.win.isDestroyed()) {
+      this.win.contentView.removeChildView(this.mountedView);
+    }
+
+    for (const view of this.views.values()) {
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.close();
+      }
+    }
+
+    this.views.clear();
+    this.runtime.clear();
+    this.lruOrder = [];
+    this.mountedView = null;
+    this.activeTabId = null;
+  }
+
+  private computeBounds(): Rectangle {
+    if (this.win.isDestroyed()) {
+      return { x: 0, y: 0, width: 100, height: 100 };
+    }
+    const [rawW, rawH] = this.win.getContentSize();
+    const w = rawW ?? 0;
+    const h = rawH ?? 0;
+    const inset = this.layout.frameInset;
+    const left = this.layout.sidebarCollapsed ? inset : this.layout.sidebarWidth;
+    const x = Math.round(left);
+    const y = Math.round(inset);
+    const width = Math.max(100, Math.round(w - left - inset));
+    const height = Math.max(100, Math.round(h - inset * 2));
+    return { x, y, width, height };
+  }
+
+  private getOrCreateView(tab: TabItem): WebContentsView {
+    const existing = this.views.get(tab.id);
+    if (existing) {
+      if (!existing.webContents.isDestroyed()) {
+        return existing;
+      }
+      this.disposeTab(tab.id);
+    }
+
+    const view = new WebContentsView({
+      webPreferences: {
+        contextIsolation: true,
+        nodeIntegration: false,
+        sandbox: true,
+        spellcheck: true,
+      },
+    });
+    view.setBorderRadius(VIEW_BORDER_RADIUS);
+    view.setBackgroundColor(VIEW_BACKGROUND_COLOR);
+
+    const state: TabRuntimeState = {
+      tabId: tab.id,
+      loaded: true,
+      loading: true,
+      currentUrl: tab.url,
+      currentTitle: tab.title,
+      favicon: tab.favicon,
+      canGoBack: false,
+      canGoForward: false,
+      audible: false,
+    };
+
+    this.views.set(tab.id, view);
+    this.runtime.set(tab.id, state);
+    this.wireWebContents(tab.id, view);
+
+    if (tab.url) {
+      void view.webContents.loadURL(tab.url).catch(() => {});
+    }
+
+    return view;
+  }
+
+  private wireWebContents(tabId: string, view: WebContentsView): void {
+    const wc = view.webContents;
+
+    const patchRuntime = (patch: Partial<TabRuntimeState>): boolean => {
+      const current = this.runtime.get(tabId);
+      if (!current) return false;
+      Object.assign(current, patch);
+      return true;
+    };
+
+    wc.on('did-start-loading', () => {
+      if (patchRuntime({ loading: true })) {
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.on('did-stop-loading', () => {
+      if (wc.isDestroyed()) return;
+      if (
+        patchRuntime({
+          loading: false,
+          canGoBack: wc.navigationHistory.canGoBack(),
+          canGoForward: wc.navigationHistory.canGoForward(),
+        })
+      ) {
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.on('page-title-updated', (_event, title) => {
+      if (patchRuntime({ currentTitle: title })) {
+        this.callbacks.onTabMetadataUpdate(tabId, { title });
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.on('did-navigate', (_event, url) => {
+      if (wc.isDestroyed()) return;
+      if (
+        patchRuntime({
+          currentUrl: url,
+          canGoBack: wc.navigationHistory.canGoBack(),
+          canGoForward: wc.navigationHistory.canGoForward(),
+        })
+      ) {
+        this.callbacks.onTabMetadataUpdate(tabId, { url });
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.on('did-navigate-in-page', (_event, url, isMainFrame) => {
+      if (!isMainFrame || wc.isDestroyed()) return;
+      if (
+        patchRuntime({
+          currentUrl: url,
+          canGoBack: wc.navigationHistory.canGoBack(),
+          canGoForward: wc.navigationHistory.canGoForward(),
+        })
+      ) {
+        this.callbacks.onTabMetadataUpdate(tabId, { url });
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.on('page-favicon-updated', (_event, favicons) => {
+      const favicon = favicons[0];
+      if (!favicon) return;
+      if (patchRuntime({ favicon })) {
+        this.callbacks.onTabMetadataUpdate(tabId, { favicon });
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.on('media-started-playing', () => {
+      if (patchRuntime({ audible: true })) {
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.on('media-paused', () => {
+      if (patchRuntime({ audible: false })) {
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.setWindowOpenHandler(({ url, disposition }) => {
+      if (url) {
+        this.callbacks.onOpenNewTab(url, disposition !== 'background-tab');
+      }
+      return { action: 'deny' };
+    });
+
+    wc.on('context-menu', (_event, params) => {
+      if (this.win.isDestroyed() || wc.isDestroyed()) return;
+
+      const template: MenuItemConstructorOptions[] = [
+        {
+          label: 'Back',
+          enabled: wc.navigationHistory.canGoBack(),
+          click: () => {
+            if (!wc.isDestroyed() && wc.navigationHistory.canGoBack()) {
+              wc.navigationHistory.goBack();
+            }
+          },
+        },
+        {
+          label: 'Forward',
+          enabled: wc.navigationHistory.canGoForward(),
+          click: () => {
+            if (!wc.isDestroyed() && wc.navigationHistory.canGoForward()) {
+              wc.navigationHistory.goForward();
+            }
+          },
+        },
+        {
+          label: 'Reload',
+          click: () => {
+            if (!wc.isDestroyed()) {
+              wc.reload();
+            }
+          },
+        },
+      ];
+
+      if (params.linkURL) {
+        const linkUrl = params.linkURL;
+        template.push(
+          { type: 'separator' },
+          {
+            label: 'Open Link in New Tab',
+            click: () => {
+              this.callbacks.onOpenNewTab(linkUrl, true);
+            },
+          },
+          {
+            label: 'Copy Link Address',
+            click: () => {
+              clipboard.writeText(linkUrl);
+            },
+          },
+        );
+      }
+
+      if (params.isEditable || params.selectionText) {
+        template.push({ type: 'separator' });
+        if (params.isEditable) {
+          template.push({
+            label: 'Cut',
+            role: 'cut',
+            enabled: params.editFlags.canCut,
+          });
+        }
+        if (params.selectionText || params.editFlags.canCopy) {
+          template.push({
+            label: 'Copy',
+            role: 'copy',
+            enabled: params.editFlags.canCopy,
+          });
+        }
+        if (params.isEditable) {
+          template.push({
+            label: 'Paste',
+            role: 'paste',
+            enabled: params.editFlags.canPaste,
+          });
+        }
+      }
+
+      template.push(
+        { type: 'separator' },
+        {
+          label: 'Inspect Element',
+          click: () => {
+            if (!wc.isDestroyed()) {
+              wc.inspectElement(params.x, params.y);
+            }
+          },
+        },
+      );
+
+      Menu.buildFromTemplate(template).popup({ window: this.win });
+    });
+
+    wc.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      const shortcut = matchShortcut(input);
+      if (shortcut) {
+        event.preventDefault();
+        this.callbacks.onShortcut(shortcut);
+      }
+    });
+  }
+
+  private getLiveWebContents(tabId: string): WebContents | null {
+    const view = this.views.get(tabId);
+    if (!view || view.webContents.isDestroyed()) return null;
+    return view.webContents;
+  }
+
+  private touchLru(tabId: string): void {
+    const idx = this.lruOrder.indexOf(tabId);
+    if (idx !== -1) {
+      this.lruOrder.splice(idx, 1);
+    }
+    this.lruOrder.push(tabId);
+  }
+
+  private evictIfNeeded(protectedTabId: string): void {
+    while (this.views.size > this.maxLiveViews) {
+      const victimId = this.lruOrder.find((id) => id !== protectedTabId && id !== this.activeTabId);
+      if (!victimId) break;
+      this.disposeTab(victimId);
+    }
+  }
+
+  private disposeTab(tabId: string): boolean {
+    const view = this.views.get(tabId);
+    const hadRuntime = this.runtime.delete(tabId);
+    this.views.delete(tabId);
+
+    const lruIdx = this.lruOrder.indexOf(tabId);
+    if (lruIdx !== -1) {
+      this.lruOrder.splice(lruIdx, 1);
+    }
+
+    if (view) {
+      if (this.mountedView === view) {
+        if (!this.win.isDestroyed()) {
+          this.win.contentView.removeChildView(view);
+        }
+        this.mountedView = null;
+      }
+      if (!view.webContents.isDestroyed()) {
+        view.webContents.close();
+      }
+    }
+
+    if (this.activeTabId === tabId) {
+      this.activeTabId = null;
+    }
+
+    return Boolean(view) || hadRuntime;
+  }
+}

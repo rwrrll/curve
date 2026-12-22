@@ -1,0 +1,210 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  DEFAULT_SEARCH_ENGINE,
+  getDisplayHost,
+  getMonogram,
+  getMonogramColor,
+  resolveNavigationInput,
+} from '../src/shared/url-utils';
+
+describe('resolveNavigationInput', () => {
+  it('handles empty and whitespace-only input', () => {
+    assert.deepEqual(resolveNavigationInput(''), {
+      url: 'about:blank',
+      kind: 'url',
+      displayLabel: 'about:blank',
+    });
+    assert.deepEqual(resolveNavigationInput('   \t\n  '), {
+      url: 'about:blank',
+      kind: 'url',
+      displayLabel: 'about:blank',
+    });
+  });
+
+  it('preserves explicit URI schemes case-insensitively', () => {
+    assert.deepEqual(resolveNavigationInput('https://www.github.com/org/repo'), {
+      url: 'https://www.github.com/org/repo',
+      kind: 'url',
+      displayLabel: 'github.com',
+    });
+    assert.deepEqual(resolveNavigationInput('http://localhost:3000/api'), {
+      url: 'http://localhost:3000/api',
+      kind: 'url',
+      displayLabel: 'localhost:3000',
+    });
+    assert.deepEqual(resolveNavigationInput('HTTPS://EXAMPLE.COM/path'), {
+      url: 'HTTPS://EXAMPLE.COM/path',
+      kind: 'url',
+      displayLabel: 'example.com',
+    });
+    assert.deepEqual(resolveNavigationInput('about:blank'), {
+      url: 'about:blank',
+      kind: 'url',
+      displayLabel: 'about:blank',
+    });
+    assert.deepEqual(resolveNavigationInput('file:///Users/test/index.html'), {
+      url: 'file:///Users/test/index.html',
+      kind: 'url',
+      displayLabel: 'file:///Users/test/index.html',
+    });
+    assert.deepEqual(resolveNavigationInput('chrome://settings'), {
+      url: 'chrome://settings',
+      kind: 'url',
+      displayLabel: 'settings',
+    });
+    assert.deepEqual(resolveNavigationInput('mailto:hello@example.com'), {
+      url: 'mailto:hello@example.com',
+      kind: 'url',
+      displayLabel: 'mailto:hello@example.com',
+    });
+  });
+
+  it('resolves bare domains with https', () => {
+    assert.deepEqual(resolveNavigationInput('github.com'), {
+      url: 'https://github.com',
+      kind: 'url',
+      displayLabel: 'github.com',
+    });
+    assert.deepEqual(resolveNavigationInput('mail.google.com/mail/u/0/#inbox'), {
+      url: 'https://mail.google.com/mail/u/0/#inbox',
+      kind: 'url',
+      displayLabel: 'mail.google.com',
+    });
+    assert.deepEqual(resolveNavigationInput('docs.rs'), {
+      url: 'https://docs.rs',
+      kind: 'url',
+      displayLabel: 'docs.rs',
+    });
+    assert.deepEqual(resolveNavigationInput('sub.domain.co.uk/a?b=1'), {
+      url: 'https://sub.domain.co.uk/a?b=1',
+      kind: 'url',
+      displayLabel: 'sub.domain.co.uk',
+    });
+    assert.deepEqual(resolveNavigationInput('foo.local'), {
+      url: 'https://foo.local',
+      kind: 'url',
+      displayLabel: 'foo.local',
+    });
+  });
+
+  it('resolves localhost, IPv4, and Tailscale/LAN host:port with http', () => {
+    assert.deepEqual(resolveNavigationInput('localhost'), {
+      url: 'http://localhost',
+      kind: 'url',
+      displayLabel: 'localhost',
+    });
+    assert.deepEqual(resolveNavigationInput('localhost:3000'), {
+      url: 'http://localhost:3000',
+      kind: 'url',
+      displayLabel: 'localhost:3000',
+    });
+    assert.deepEqual(resolveNavigationInput('100.64.0.42:9090'), {
+      url: 'http://100.64.0.42:9090',
+      kind: 'url',
+      displayLabel: '100.64.0.42:9090',
+    });
+    assert.deepEqual(resolveNavigationInput('192.168.1.1/admin'), {
+      url: 'http://192.168.1.1/admin',
+      kind: 'url',
+      displayLabel: '192.168.1.1',
+    });
+    assert.deepEqual(resolveNavigationInput('devbox:8765'), {
+      url: 'http://devbox:8765',
+      kind: 'url',
+      displayLabel: 'devbox:8765',
+    });
+    assert.deepEqual(resolveNavigationInput('devbox:8765/review'), {
+      url: 'http://devbox:8765/review',
+      kind: 'url',
+      displayLabel: 'devbox:8765',
+    });
+    assert.deepEqual(resolveNavigationInput('my-nas:3000/clips?sort=new'), {
+      url: 'http://my-nas:3000/clips?sort=new',
+      kind: 'url',
+      displayLabel: 'my-nas:3000',
+    });
+  });
+
+  it('treats search queries and invalid host inputs as searches', () => {
+    assert.deepEqual(resolveNavigationInput('how to build a browser'), {
+      url: DEFAULT_SEARCH_ENGINE.replace('%s', encodeURIComponent('how to build a browser')),
+      kind: 'search',
+      displayLabel: 'how to build a browser',
+    });
+    assert.deepEqual(resolveNavigationInput('singleword'), {
+      url: DEFAULT_SEARCH_ENGINE.replace('%s', 'singleword'),
+      kind: 'search',
+      displayLabel: 'singleword',
+    });
+    assert.deepEqual(resolveNavigationInput('999.999.999.999'), {
+      url: DEFAULT_SEARCH_ENGINE.replace('%s', '999.999.999.999'),
+      kind: 'search',
+      displayLabel: '999.999.999.999',
+    });
+    assert.deepEqual(resolveNavigationInput('.example.com'), {
+      url: DEFAULT_SEARCH_ENGINE.replace('%s', encodeURIComponent('.example.com')),
+      kind: 'search',
+      displayLabel: '.example.com',
+    });
+    assert.deepEqual(resolveNavigationInput('example.com.'), {
+      url: DEFAULT_SEARCH_ENGINE.replace('%s', encodeURIComponent('example.com.')),
+      kind: 'search',
+      displayLabel: 'example.com.',
+    });
+    assert.deepEqual(resolveNavigationInput('devbox:99999'), {
+      url: DEFAULT_SEARCH_ENGINE.replace('%s', encodeURIComponent('devbox:99999')),
+      kind: 'search',
+      displayLabel: 'devbox:99999',
+    });
+  });
+
+  it('uses custom searchEngineUrl when provided', () => {
+    const res = resolveNavigationInput('electron tabs', 'https://duckduckgo.com/?q=%s');
+    assert.deepEqual(res, {
+      url: 'https://duckduckgo.com/?q=electron%20tabs',
+      kind: 'search',
+      displayLabel: 'electron tabs',
+    });
+  });
+});
+
+describe('getDisplayHost', () => {
+  it('strips leading www. and preserves non-default ports', () => {
+    assert.equal(getDisplayHost('https://www.github.com/org/repo'), 'github.com');
+    assert.equal(getDisplayHost('http://devbox:8765/review'), 'devbox:8765');
+    assert.equal(getDisplayHost('http://100.64.0.42:9090/metrics'), '100.64.0.42:9090');
+    assert.equal(getDisplayHost('https://example.com:443/path'), 'example.com');
+  });
+
+  it('falls back gracefully for hostless or unparseable URLs', () => {
+    assert.equal(getDisplayHost('about:blank'), 'about:blank');
+    assert.equal(getDisplayHost('not a valid url'), 'not a valid url');
+  });
+});
+
+describe('getMonogram', () => {
+  it('picks the first alphanumeric character from title, then host, then fallback bullet', () => {
+    assert.equal(getMonogram('GitHub', 'https://github.com'), 'G');
+    assert.equal(getMonogram('  ✨ linear issues', 'https://linear.app'), 'L');
+    assert.equal(getMonogram('   ', 'https://www.notion.so/page'), 'N');
+    assert.equal(getMonogram('---', 'http://100.64.0.42:9090'), '1');
+    assert.equal(getMonogram('!!!', '///'), '•');
+  });
+});
+
+describe('getMonogramColor', () => {
+  it('returns deterministic valid hex colors', () => {
+    const colorA1 = getMonogramColor('github.com');
+    const colorA2 = getMonogramColor('github.com');
+    assert.equal(colorA1, colorA2);
+    assert.match(colorA1, /^#[0-9A-F]{6}$/i);
+
+    const uniqueColors = new Set(
+      ['github.com', 'linear.app', 'notion.so', 'devbox:8765', 'mail.google.com', 'docs.rs', 'news.ycombinator.com', 'stripe.com'].map(
+        getMonogramColor,
+      ),
+    );
+    assert.ok(uniqueColors.size > 1);
+  });
+});

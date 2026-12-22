@@ -1,0 +1,210 @@
+export interface SpaceTheme {
+  /** Primary accent/mid-tone hex color, e.g. "#6cb9d9" */
+  accent: string;
+  /** Sidebar background hex color, e.g. "#162630" */
+  surface: string;
+  /** Optional subtle secondary gradient hex color */
+  surfaceEnd?: string;
+  /** Whether text over surface should be light ("dark" surface) or dark ("light" surface) */
+  appearance: 'dark' | 'light';
+}
+
+export interface TabItem {
+  id: string;
+  type: 'tab';
+  /** User-overridden custom title (if renamed) */
+  customTitle?: string;
+  /** Latest known page title (saved from Arc or live Chromium) */
+  title: string;
+  /** Original/pinned URL (for pinned tabs, reset target; for unpinned, current URL) */
+  url: string;
+  /** Cached favicon data URI or URL */
+  favicon?: string;
+  createdAt: number;
+  lastActiveAt?: number;
+}
+
+export interface FolderItem {
+  id: string;
+  type: 'folder';
+  title: string;
+  collapsed: boolean;
+  childrenIds: string[];
+  createdAt: number;
+}
+
+export type SidebarItem = TabItem | FolderItem;
+
+export interface Space {
+  id: string;
+  title: string;
+  icon?: string;
+  theme: SpaceTheme;
+  /** Ordered IDs of top-level items (tabs or folders) in this space's pinned section */
+  pinnedIds: string[];
+  /** Ordered IDs of unpinned ("Today") tabs in this space */
+  unpinnedIds: string[];
+  /** Last active tab ID within this space */
+  activeTabId?: string;
+}
+
+export interface WorkspaceState {
+  version: 1;
+  /** Global Arc-style Favorites (Top Apps) shown across all spaces */
+  favoriteIds: string[];
+  /** Ordered spaces */
+  spaces: Space[];
+  /** Normalized map of all tabs and folders by ID */
+  items: Record<string, SidebarItem>;
+  /** Currently selected space ID */
+  activeSpaceId: string;
+  /** Currently active tab ID (may be a favorite, pinned, or unpinned tab) */
+  activeTabId: string | null;
+  /** Sidebar UI preferences */
+  sidebar: {
+    width: number;
+    collapsed: boolean;
+  };
+  /** Search engine URL template containing "%s" */
+  searchEngineUrl: string;
+  /** Metadata about Arc migration */
+  arcMigratedAt?: number;
+}
+
+/** Live runtime state per loaded Chromium WebContentsView (never persisted directly except title/url/favicon) */
+export interface TabRuntimeState {
+  tabId: string;
+  loaded: boolean;
+  loading: boolean;
+  currentUrl: string;
+  currentTitle: string;
+  favicon?: string;
+  canGoBack: boolean;
+  canGoForward: boolean;
+  audible: boolean;
+}
+
+export interface AppSnapshot {
+  workspace: WorkspaceState;
+  runtime: Record<string, TabRuntimeState>;
+  platform: NodeJS.Platform;
+  toast?: { id: number; message: string };
+}
+
+export type CommandBarMode = 'new-tab' | 'navigate';
+
+export interface CommandBarOpenPayload {
+  mode: CommandBarMode;
+  initialQuery: string;
+  activeTabId: string | null;
+  activeSpaceId: string;
+  workspace: WorkspaceState;
+  runtime: Record<string, TabRuntimeState>;
+}
+
+export type CommandBarAction =
+  | { kind: 'navigate'; input: string; mode: CommandBarMode }
+  | { kind: 'switch-tab'; tabId: string; spaceId?: string }
+  | { kind: 'switch-space'; spaceId: string }
+  | { kind: 'dismiss' };
+
+export interface DropTarget {
+  spaceId: string;
+  section: 'favorites' | 'pinned' | 'unpinned';
+  /** If dropping inside a folder, the folder's item ID */
+  folderId?: string;
+  /** Insertion index within the target list (0..length) */
+  index: number;
+}
+
+export interface ArcMigrationSummary {
+  sourcePath: string;
+  spacesImported: number;
+  favoritesImported: number;
+  pinnedTabsImported: number;
+  unpinnedTabsImported: number;
+  foldersImported: number;
+  totalTabsImported: number;
+}
+
+/** IPC channel names shared across main and preload */
+export const IPC = {
+  // Main -> Sidebar Renderer
+  STATE_UPDATE: 'arc:state-update',
+  TOAST: 'arc:toast',
+
+  // Sidebar Renderer -> Main
+  GET_SNAPSHOT: 'arc:get-snapshot',
+  ACTIVATE_TAB: 'arc:activate-tab',
+  CLOSE_TAB: 'arc:close-tab',
+  CREATE_TAB: 'arc:create-tab',
+  CREATE_FOLDER: 'arc:create-folder',
+  RENAME_ITEM: 'arc:rename-item',
+  DELETE_ITEM: 'arc:delete-item',
+  TOGGLE_FOLDER: 'arc:toggle-folder',
+  MOVE_ITEM: 'arc:move-item',
+  PIN_TOGGLE: 'arc:pin-toggle',
+  MOVE_TAB_TO_SPACE: 'arc:move-tab-to-space',
+  DUPLICATE_TAB: 'arc:duplicate-tab',
+  CLEAR_UNPINNED: 'arc:clear-unpinned',
+
+  SWITCH_SPACE: 'arc:switch-space',
+  CREATE_SPACE: 'arc:create-space',
+  UPDATE_SPACE: 'arc:update-space',
+  DELETE_SPACE: 'arc:delete-space',
+
+  NAV_BACK: 'arc:nav-back',
+  NAV_FORWARD: 'arc:nav-forward',
+  NAV_RELOAD: 'arc:nav-reload',
+  COPY_URL: 'arc:copy-url',
+
+  SET_SIDEBAR_WIDTH: 'arc:set-sidebar-width',
+  TOGGLE_SIDEBAR: 'arc:toggle-sidebar',
+  OPEN_COMMAND_BAR: 'arc:open-command-bar',
+  IMPORT_FROM_ARC: 'arc:import-from-arc',
+  OPEN_DEVTOOLS: 'arc:open-devtools',
+
+  // Command Bar Overlay <-> Main
+  CMDBAR_OPEN: 'arc:cmdbar-open',
+  CMDBAR_ACTION: 'arc:cmdbar-action',
+} as const;
+
+export interface SidebarBridge {
+  getSnapshot(): Promise<AppSnapshot>;
+  onStateUpdate(cb: (snapshot: AppSnapshot) => void): () => void;
+  onToast(cb: (toast: { id: number; message: string }) => void): () => void;
+
+  activateTab(tabId: string): Promise<void>;
+  closeTab(tabId: string, forceDelete?: boolean): Promise<void>;
+  createTab(url?: string, options?: { pinned?: boolean; folderId?: string; spaceId?: string }): Promise<string>;
+  createFolder(spaceId: string, title: string, parentFolderId?: string): Promise<string>;
+  renameItem(itemId: string, title: string): Promise<void>;
+  deleteItem(itemId: string): Promise<void>;
+  toggleFolder(folderId: string): Promise<void>;
+  moveItem(itemId: string, target: DropTarget): Promise<void>;
+  togglePin(tabId: string): Promise<void>;
+  moveTabToSpace(itemId: string, targetSpaceId: string): Promise<void>;
+  duplicateTab(tabId: string): Promise<void>;
+  clearUnpinned(spaceId: string): Promise<void>;
+
+  switchSpace(spaceId: string): Promise<void>;
+  createSpace(title: string, accentHex?: string): Promise<string>;
+  updateSpace(spaceId: string, patch: { title?: string; icon?: string; accentHex?: string }): Promise<void>;
+  deleteSpace(spaceId: string): Promise<void>;
+
+  navBack(): Promise<void>;
+  navForward(): Promise<void>;
+  navReload(ignoreCache?: boolean): Promise<void>;
+  copyUrl(url?: string): Promise<void>;
+
+  setSidebarWidth(width: number): Promise<void>;
+  toggleSidebar(): Promise<void>;
+  openCommandBar(mode: CommandBarMode): Promise<void>;
+  importFromArc(): Promise<ArcMigrationSummary | null>;
+  openDevTools(): Promise<void>;
+}
+
+export interface CommandBarBridge {
+  onOpen(cb: (payload: CommandBarOpenPayload) => void): () => void;
+  sendAction(action: CommandBarAction): Promise<void>;
+}

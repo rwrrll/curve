@@ -1,0 +1,854 @@
+import path from 'node:path';
+import { app, BrowserWindow, clipboard, ipcMain, type Input } from 'electron';
+import { importArcFromFile } from '../shared/arc-importer';
+import {
+  IPC,
+  type AppSnapshot,
+  type ArcMigrationSummary,
+  type CommandBarAction,
+  type CommandBarMode,
+  type DropTarget,
+  type TabItem,
+  type WorkspaceState,
+} from '../shared/types';
+import { resolveNavigationInput } from '../shared/url-utils';
+import * as ops from '../shared/workspace-ops';
+import { CommandBarController } from './command-bar-view';
+import { setupApplicationMenu } from './menu';
+import { WorkspaceStore } from './store';
+import { ViewManager, type ShortcutEvent, type ViewLayout } from './view-manager';
+
+const FRAME_INSET = 8;
+const DEFAULT_NEW_TAB_URL = 'https://www.google.com';
+const DEFAULT_NEW_TAB_TITLE = 'Google';
+const MIN_SIDEBAR_WIDTH = 180;
+const MAX_SIDEBAR_WIDTH = 440;
+const FALLBACK_BG = '#13151a';
+
+let store: WorkspaceStore | null = null;
+let state: WorkspaceState | null = null;
+let mainWindow: BrowserWindow | null = null;
+let viewManager: ViewManager | null = null;
+let commandBar: CommandBarController | null = null;
+let toastSeq = 0;
+let ipcRegistered = false;
+let isQuitting = false;
+let lastWindowBg: string | null = null;
+
+function getLayout(ws: WorkspaceState): ViewLayout {
+  return {
+    sidebarWidth: ws.sidebar.width,
+    sidebarCollapsed: ws.sidebar.collapsed,
+    frameInset: FRAME_INSET,
+  };
+}
+
+function getTabItem(ws: WorkspaceState, tabId: string | null): TabItem | null {
+  if (!tabId) return null;
+  const item = ws.items[tabId];
+  return item?.type === 'tab' ? item : null;
+}
+
+function sendSnapshot(): void {
+  if (!state || !mainWindow || mainWindow.isDestroyed()) return;
+  const activeSpaceId = state.activeSpaceId;
+  const surface =
+    state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ?? FALLBACK_BG;
+  if (surface !== lastWindowBg) {
+    lastWindowBg = surface;
+    mainWindow.setBackgroundColor(surface);
+  }
+  const snapshot: AppSnapshot = {
+    workspace: state,
+    runtime: viewManager?.getRuntimeMap() ?? {},
+    platform: process.platform,
+  };
+  mainWindow.webContents.send(IPC.STATE_UPDATE, snapshot);
+}
+
+function broadcastState(persist = true): void {
+  sendSnapshot();
+  if (persist && store && state) {
+    store.saveDebounced(state);
+  }
+}
+
+function showToast(message: string): void {
+  toastSeq += 1;
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send(IPC.TOAST, { id: toastSeq, message });
+  }
+}
+
+function syncActiveView(): void {
+  if (!state || !viewManager) return;
+  if (commandBar?.isOpen()) {
+    commandBar.close();
+  }
+  const activeTab = getTabItem(state, state.activeTabId);
+  if (activeTab) {
+    viewManager.activateTab(activeTab);
+  } else {
+    viewManager.deactivateCurrentView();
+  }
+}
+
+function openCommandBar(mode: CommandBarMode): void {
+  if (!state) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(null);
+  }
+  if (!commandBar) return;
+
+  let initialQuery = '';
+  if (mode === 'navigate' && state.activeTabId) {
+    const runtimeUrl = viewManager?.getRuntimeFor(state.activeTabId)?.currentUrl;
+    const activeTab = getTabItem(state, state.activeTabId);
+    initialQuery = runtimeUrl || activeTab?.url || '';
+  }
+
+  commandBar.open({
+    mode,
+    initialQuery,
+    activeTabId: state.activeTabId,
+    activeSpaceId: state.activeSpaceId,
+    workspace: state,
+    runtime: viewManager?.getRuntimeMap() ?? {},
+  });
+}
+
+function closeTabById(tabId: string, forceDelete = false): void {
+  if (!state) return;
+  const res = ops.closeTab(state, tabId, forceDelete);
+  state = res.state;
+  viewManager?.unloadTab(res.unloadedTabId);
+  syncActiveView();
+  broadcastState();
+}
+
+function closeCurrentTab(forceDelete = false): void {
+  if (!state?.activeTabId) return;
+  closeTabById(state.activeTabId, forceDelete);
+}
+
+function reloadCurrentTab(ignoreCache = false): void {
+  if (!state?.activeTabId) return;
+  viewManager?.reload(state.activeTabId, ignoreCache);
+}
+
+function goBackCurrentTab(): void {
+  if (!state?.activeTabId) return;
+  viewManager?.goBack(state.activeTabId);
+}
+
+function goForwardCurrentTab(): void {
+  if (!state?.activeTabId) return;
+  viewManager?.goForward(state.activeTabId);
+}
+
+function toggleSidebar(): void {
+  if (!state) return;
+  state = {
+    ...state,
+    sidebar: {
+      ...state.sidebar,
+      collapsed: !state.sidebar.collapsed,
+    },
+  };
+  viewManager?.setLayout(getLayout(state));
+  broadcastState();
+}
+
+function copyUrl(explicitUrl?: string): void {
+  let targetUrl = explicitUrl?.trim() ?? '';
+  if (!targetUrl && state?.activeTabId) {
+    const runtimeUrl = viewManager?.getRuntimeFor(state.activeTabId)?.currentUrl;
+    const activeTab = getTabItem(state, state.activeTabId);
+    targetUrl = (runtimeUrl || activeTab?.url || '').trim();
+  }
+  if (!targetUrl) return;
+  clipboard.writeText(targetUrl);
+  showToast('Copied URL');
+}
+
+function switchSpaceByIndex(index: number): void {
+  if (!state || index < 0 || index >= state.spaces.length) return;
+  const targetSpace = state.spaces[index];
+  if (!targetSpace || targetSpace.id === state.activeSpaceId) return;
+  state = ops.switchSpace(state, targetSpace.id);
+  syncActiveView();
+  broadcastState();
+}
+
+function switchSpaceDelta(delta: -1 | 1): void {
+  if (!state || state.spaces.length <= 1) return;
+  const activeSpaceId = state.activeSpaceId;
+  const currentIndex = state.spaces.findIndex((s) => s.id === activeSpaceId);
+  if (currentIndex === -1) return;
+  const nextIndex = (currentIndex + delta + state.spaces.length) % state.spaces.length;
+  const targetSpace = state.spaces[nextIndex];
+  if (!targetSpace || targetSpace.id === state.activeSpaceId) return;
+  state = ops.switchSpace(state, targetSpace.id);
+  syncActiveView();
+  broadcastState();
+}
+
+function openActiveTabDevTools(): void {
+  if (!state?.activeTabId) return;
+  viewManager?.openDevTools(state.activeTabId);
+}
+
+function importFromArc(): ArcMigrationSummary | null {
+  try {
+    const { state: importedState, summary } = importArcFromFile();
+
+    if (commandBar?.isOpen()) {
+      commandBar.close();
+    }
+
+    const idsToUnload = new Set<string>();
+    if (state) {
+      for (const item of Object.values(state.items)) {
+        if (item.type === 'tab') {
+          idsToUnload.add(item.id);
+        }
+      }
+    }
+    if (viewManager) {
+      for (const tabId of Object.keys(viewManager.getRuntimeMap())) {
+        idsToUnload.add(tabId);
+      }
+      if (idsToUnload.size > 0) {
+        viewManager.unloadTabs(Array.from(idsToUnload));
+      }
+      viewManager.deactivateCurrentView();
+    }
+
+    state = importedState;
+    viewManager?.setLayout(getLayout(state));
+    syncActiveView();
+    store?.saveSync(state);
+    broadcastState(false);
+
+    showToast(
+      `Migrated ${summary.spacesImported} spaces & ${summary.totalTabsImported} tabs from Arc`,
+    );
+    return summary;
+  } catch (err) {
+    const code =
+      typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined;
+    if (code === 'ENOENT') {
+      showToast('Arc sidebar file not found');
+    } else {
+      const detail = err instanceof Error ? err.message : String(err);
+      showToast(`Failed to import from Arc: ${detail}`);
+    }
+    return null;
+  }
+}
+
+function handleShortcut(event: ShortcutEvent): void {
+  switch (event.kind) {
+    case 'cmdbar-new':
+      openCommandBar('new-tab');
+      break;
+    case 'cmdbar-nav':
+      openCommandBar('navigate');
+      break;
+    case 'close-tab':
+      closeCurrentTab(false);
+      break;
+    case 'close-tab-force':
+      closeCurrentTab(true);
+      break;
+    case 'reload':
+      reloadCurrentTab(false);
+      break;
+    case 'reload-hard':
+      reloadCurrentTab(true);
+      break;
+    case 'toggle-sidebar':
+      toggleSidebar();
+      break;
+    case 'copy-url':
+      copyUrl();
+      break;
+    case 'back':
+      goBackCurrentTab();
+      break;
+    case 'forward':
+      goForwardCurrentTab();
+      break;
+    case 'devtools':
+      openActiveTabDevTools();
+      break;
+    case 'space-prev':
+      switchSpaceDelta(-1);
+      break;
+    case 'space-next':
+      switchSpaceDelta(1);
+      break;
+    case 'space-index':
+      switchSpaceByIndex(event.index);
+      break;
+  }
+}
+
+function parseDigitIndex(input: Input): number | null {
+  if (input.code.startsWith('Digit') && input.code.length === 6) {
+    const num = Number(input.code.charAt(5));
+    if (num >= 1 && num <= 9) return num - 1;
+  }
+  if (input.key.length === 1 && input.key >= '1' && input.key <= '9') {
+    return Number(input.key) - 1;
+  }
+  return null;
+}
+
+function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
+  if (input.type !== 'keyDown' || input.isAutoRepeat) return null;
+
+  const isMac = process.platform === 'darwin';
+  const primary = isMac ? input.meta : input.control;
+  const code = input.code;
+  const key = input.key.toLowerCase();
+
+  if (!input.meta && !input.control && !input.alt && !input.shift && input.key === 'F12') {
+    return { kind: 'devtools' };
+  }
+
+  if (primary && !input.alt && !input.shift && (!isMac || !input.control)) {
+    if (code === 'KeyT' || key === 't') return { kind: 'cmdbar-new' };
+    if (code === 'KeyL' || key === 'l') return { kind: 'cmdbar-nav' };
+    if (code === 'KeyW' || key === 'w') return { kind: 'close-tab' };
+    if (code === 'KeyR' || key === 'r') return { kind: 'reload' };
+    if (code === 'KeyS' || key === 's') return { kind: 'toggle-sidebar' };
+    if (code === 'BracketLeft' || key === '[') return { kind: 'back' };
+    if (code === 'BracketRight' || key === ']') return { kind: 'forward' };
+    const digitIndex = parseDigitIndex(input);
+    if (digitIndex !== null) return { kind: 'space-index', index: digitIndex };
+  }
+
+  if (primary && input.shift && !input.alt && (!isMac || !input.control)) {
+    if (code === 'KeyC' || key === 'c') return { kind: 'copy-url' };
+    if (code === 'KeyR' || key === 'r') return { kind: 'reload-hard' };
+    if (code === 'KeyW' || key === 'w') return { kind: 'close-tab-force' };
+  }
+
+  if (primary && input.alt && !input.shift && (!isMac || !input.control)) {
+    if (code === 'KeyI' || key === 'i') return { kind: 'devtools' };
+    if (code === 'ArrowLeft' || input.key === 'ArrowLeft') return { kind: 'space-prev' };
+    if (code === 'ArrowRight' || input.key === 'ArrowRight') return { kind: 'space-next' };
+  }
+
+  if (isMac && input.control && !input.meta && !input.alt && !input.shift) {
+    const digitIndex = parseDigitIndex(input);
+    if (digitIndex !== null) return { kind: 'space-index', index: digitIndex };
+  }
+
+  if (isMac && input.control && input.meta && !input.alt && !input.shift) {
+    if (code === 'ArrowLeft' || input.key === 'ArrowLeft') return { kind: 'space-prev' };
+    if (code === 'ArrowRight' || input.key === 'ArrowRight') return { kind: 'space-next' };
+  }
+
+  return null;
+}
+
+function registerIpcHandlers(): void {
+  if (ipcRegistered) return;
+  ipcRegistered = true;
+
+  ipcMain.handle(IPC.GET_SNAPSHOT, (): AppSnapshot => {
+    if (!state) {
+      throw new Error('Workspace state is not initialized');
+    }
+    return {
+      workspace: state,
+      runtime: viewManager?.getRuntimeMap() ?? {},
+      platform: process.platform,
+    };
+  });
+
+  ipcMain.handle(IPC.ACTIVATE_TAB, (_event, tabId: string): void => {
+    if (!state) return;
+    state = ops.activateTab(state, tabId);
+    syncActiveView();
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.CLOSE_TAB, (_event, tabId: string, forceDelete?: boolean): void => {
+    closeTabById(tabId, forceDelete ?? false);
+  });
+
+  ipcMain.handle(
+    IPC.CREATE_TAB,
+    (
+      _event,
+      url?: string,
+      options?: { pinned?: boolean; folderId?: string; spaceId?: string },
+    ): string => {
+      if (!state) return '';
+      const trimmed = typeof url === 'string' ? url.trim() : '';
+      let targetUrl = DEFAULT_NEW_TAB_URL;
+      let targetTitle = DEFAULT_NEW_TAB_TITLE;
+
+      if (trimmed.length > 0) {
+        const resolved = resolveNavigationInput(trimmed, state.searchEngineUrl);
+        targetUrl = resolved.url;
+        targetTitle = resolved.displayLabel;
+      }
+
+      const res = ops.createTab(state, {
+        url: targetUrl,
+        title: targetTitle,
+        spaceId: options?.spaceId ?? state.activeSpaceId,
+        pinned: options?.pinned,
+        folderId: options?.folderId,
+        activate: true,
+      });
+      state = res.state;
+      syncActiveView();
+      broadcastState();
+      return res.tabId;
+    },
+  );
+
+  ipcMain.handle(
+    IPC.CREATE_FOLDER,
+    (_event, spaceId: string, title: string, parentFolderId?: string): string => {
+      if (!state) return '';
+      const res = ops.createFolder(state, { spaceId, title, parentFolderId });
+      state = res.state;
+      broadcastState();
+      return res.folderId;
+    },
+  );
+
+  ipcMain.handle(IPC.RENAME_ITEM, (_event, itemId: string, title: string): void => {
+    if (!state) return;
+    state = ops.renameItem(state, itemId, title);
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.DELETE_ITEM, (_event, itemId: string): void => {
+    if (!state) return;
+    const res = ops.deleteItem(state, itemId);
+    state = res.state;
+    if (res.deletedTabIds.length > 0) {
+      viewManager?.unloadTabs(res.deletedTabIds);
+    }
+    syncActiveView();
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.TOGGLE_FOLDER, (_event, folderId: string): void => {
+    if (!state) return;
+    state = ops.toggleFolderCollapsed(state, folderId);
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.MOVE_ITEM, (_event, itemId: string, target: DropTarget): void => {
+    if (!state) return;
+    state = ops.moveItem(state, itemId, target);
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.PIN_TOGGLE, (_event, tabId: string): void => {
+    if (!state) return;
+    state = ops.togglePinTab(state, tabId);
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.MOVE_TAB_TO_SPACE, (_event, itemId: string, targetSpaceId: string): void => {
+    if (!state) return;
+    state = ops.moveItemToSpace(state, itemId, targetSpaceId);
+    syncActiveView();
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.DUPLICATE_TAB, (_event, tabId: string): void => {
+    if (!state) return;
+    const res = ops.duplicateTab(state, tabId);
+    state = res.state;
+    if (res.tabId) {
+      syncActiveView();
+    }
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.CLEAR_UNPINNED, (_event, spaceId: string): void => {
+    if (!state) return;
+    const res = ops.clearUnpinnedTabs(state, spaceId);
+    state = res.state;
+    if (res.deletedTabIds.length > 0) {
+      viewManager?.unloadTabs(res.deletedTabIds);
+    }
+    syncActiveView();
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.SWITCH_SPACE, (_event, spaceId: string): void => {
+    if (!state) return;
+    state = ops.switchSpace(state, spaceId);
+    syncActiveView();
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.CREATE_SPACE, (_event, title: string, accentHex?: string): string => {
+    if (!state) return '';
+    const res = ops.createSpace(state, title, accentHex);
+    state = res.state;
+    syncActiveView();
+    broadcastState();
+    return res.spaceId;
+  });
+
+  ipcMain.handle(
+    IPC.UPDATE_SPACE,
+    (_event, spaceId: string, patch: { title?: string; icon?: string; accentHex?: string }): void => {
+      if (!state) return;
+      state = ops.updateSpace(state, spaceId, patch);
+      broadcastState();
+    },
+  );
+
+  ipcMain.handle(IPC.DELETE_SPACE, (_event, spaceId: string): void => {
+    if (!state) return;
+    const res = ops.deleteSpace(state, spaceId);
+    state = res.state;
+    if (res.deletedTabIds.length > 0) {
+      viewManager?.unloadTabs(res.deletedTabIds);
+    }
+    syncActiveView();
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.NAV_BACK, (): void => {
+    goBackCurrentTab();
+  });
+
+  ipcMain.handle(IPC.NAV_FORWARD, (): void => {
+    goForwardCurrentTab();
+  });
+
+  ipcMain.handle(IPC.NAV_RELOAD, (_event, ignoreCache?: boolean): void => {
+    reloadCurrentTab(ignoreCache ?? false);
+  });
+
+  ipcMain.handle(IPC.COPY_URL, (_event, url?: string): void => {
+    copyUrl(url);
+  });
+
+  ipcMain.handle(IPC.SET_SIDEBAR_WIDTH, (_event, width: number): void => {
+    if (!state || !Number.isFinite(width)) return;
+    const clamped = Math.round(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width)));
+    if (clamped === state.sidebar.width) return;
+    state = {
+      ...state,
+      sidebar: {
+        ...state.sidebar,
+        width: clamped,
+      },
+    };
+    viewManager?.setLayout(getLayout(state));
+    broadcastState();
+  });
+
+  ipcMain.handle(IPC.TOGGLE_SIDEBAR, (): void => {
+    toggleSidebar();
+  });
+
+  ipcMain.handle(IPC.OPEN_COMMAND_BAR, (_event, mode: CommandBarMode): void => {
+    openCommandBar(mode);
+  });
+
+  ipcMain.handle(IPC.IMPORT_FROM_ARC, (): ArcMigrationSummary | null => {
+    return importFromArc();
+  });
+
+  ipcMain.handle(IPC.OPEN_DEVTOOLS, (): void => {
+    openActiveTabDevTools();
+  });
+
+  ipcMain.handle(IPC.CMDBAR_ACTION, (_event, action: CommandBarAction): void => {
+    commandBar?.close();
+    if (!state) return;
+
+    switch (action.kind) {
+      case 'dismiss': {
+        viewManager?.focusActiveView();
+        break;
+      }
+      case 'switch-tab': {
+        state = ops.activateTab(state, action.tabId);
+        syncActiveView();
+        viewManager?.focusActiveView();
+        broadcastState();
+        break;
+      }
+      case 'switch-space': {
+        state = ops.switchSpace(state, action.spaceId);
+        syncActiveView();
+        viewManager?.focusActiveView();
+        broadcastState();
+        break;
+      }
+      case 'navigate': {
+        const trimmed = action.input.trim();
+        if (trimmed.length === 0) {
+          viewManager?.focusActiveView();
+          break;
+        }
+        const resolved = resolveNavigationInput(trimmed, state.searchEngineUrl);
+        const activeTab = getTabItem(state, state.activeTabId);
+
+        if (action.mode === 'navigate' && state.activeTabId && activeTab) {
+          const targetTabId = state.activeTabId;
+          state = ops.updateTabMetadata(state, targetTabId, {
+            url: resolved.url,
+            title: resolved.displayLabel,
+          });
+          const updatedTab = getTabItem(state, targetTabId) ?? activeTab;
+          viewManager?.navigateTab(targetTabId, resolved.url, updatedTab);
+          viewManager?.focusActiveView();
+          broadcastState();
+        } else {
+          const res = ops.createTab(state, {
+            url: resolved.url,
+            title: resolved.displayLabel,
+            spaceId: state.activeSpaceId,
+            pinned: false,
+            activate: true,
+          });
+          state = res.state;
+          syncActiveView();
+          viewManager?.focusActiveView();
+          broadcastState();
+        }
+        break;
+      }
+    }
+  });
+}
+
+function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): BrowserWindow {
+  if (!state) {
+    throw new Error('Cannot create window before workspace state is loaded');
+  }
+
+  const activeSpaceId = state.activeSpaceId;
+  const backgroundColor =
+    state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ?? FALLBACK_BG;
+  lastWindowBg = backgroundColor;
+
+  const win = new BrowserWindow({
+    width: 1320,
+    height: 860,
+    minWidth: 680,
+    minHeight: 440,
+    backgroundColor,
+    titleBarStyle: process.platform === 'darwin' ? 'hiddenInset' : 'default',
+    ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 14 } } : {}),
+    webPreferences: {
+      preload: path.join(__dirname, '../preload/sidebar-preload.js'),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: false,
+    },
+  });
+
+  mainWindow = win;
+
+  const vm = new ViewManager(win, {
+    onTabMetadataUpdate: (tabId, patch) => {
+      if (!state) return;
+      const next = ops.updateTabMetadata(state, tabId, patch);
+      if (next !== state) {
+        state = next;
+        broadcastState();
+      }
+    },
+    onRuntimeChange: () => {
+      sendSnapshot();
+    },
+    onOpenNewTab: (url, activate) => {
+      if (!state) return;
+      const res = ops.createTab(state, {
+        url,
+        spaceId: state.activeSpaceId,
+        pinned: false,
+        activate,
+      });
+      state = res.state;
+      if (activate) {
+        syncActiveView();
+        viewManager?.focusActiveView();
+      }
+      broadcastState();
+    },
+    onShortcut: (event) => {
+      handleShortcut(event);
+    },
+  });
+  viewManager = vm;
+
+  const cb = new CommandBarController(
+    win,
+    path.join(__dirname, '../preload/commandbar-preload.js'),
+    path.join(__dirname, '../renderer/commandbar/index.html'),
+  );
+  commandBar = cb;
+
+  vm.setLayout(getLayout(state));
+
+  win.on('resize', () => {
+    if (!state) return;
+    viewManager?.setLayout(getLayout(state));
+    commandBar?.updateBounds();
+  });
+
+  win.webContents.on('before-input-event', (event, input) => {
+    if (input.type === 'keyDown' && input.key === 'Escape' && commandBar?.isOpen()) {
+      event.preventDefault();
+      commandBar.close();
+      viewManager?.focusActiveView();
+      return;
+    }
+
+    const shortcut = mapSidebarInputToShortcut(input);
+    if (shortcut) {
+      event.preventDefault();
+      handleShortcut(shortcut);
+    }
+  });
+
+  win.webContents.once('did-finish-load', () => {
+    if (!state || win.isDestroyed()) return;
+    sendSnapshot();
+    const activeTab = getTabItem(state, state.activeTabId);
+    if (activeTab) {
+      viewManager?.activateTab(activeTab);
+    }
+    if (autoMigratedSummary) {
+      showToast(
+        `Migrated ${autoMigratedSummary.spacesImported} spaces & ${autoMigratedSummary.totalTabsImported} tabs from Arc`,
+      );
+    }
+  });
+
+  win.on('closed', () => {
+    if (commandBar === cb) {
+      cb.destroy();
+      commandBar = null;
+    }
+    if (viewManager === vm) {
+      vm.destroyAll();
+      viewManager = null;
+    }
+    if (mainWindow === win) {
+      mainWindow = null;
+    }
+  });
+
+  void win.loadFile(path.join(__dirname, '../renderer/sidebar/index.html'));
+
+  return win;
+}
+
+function bootstrap(): void {
+  const customDataDir = process.env.CURVE_DATA_DIR?.trim();
+  if (customDataDir) {
+    app.setPath('userData', path.resolve(customDataDir));
+  }
+  const allowMulti = process.env.CURVE_ALLOW_MULTI === '1';
+  if (!allowMulti) {
+    const gotLock = app.requestSingleInstanceLock();
+    if (!gotLock) {
+      app.quit();
+      return;
+    }
+
+    app.on('second-instance', () => {
+      if (!mainWindow || mainWindow.isDestroyed()) {
+        if (state) {
+          createMainWindow(null);
+        }
+        return;
+      }
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+    });
+  }
+
+  app.on('window-all-closed', () => {
+    if (process.platform !== 'darwin') {
+      app.quit();
+    }
+  });
+
+  app.on('activate', () => {
+    if (isQuitting) return;
+    if (!mainWindow || mainWindow.isDestroyed()) {
+      if (state) {
+        createMainWindow(null);
+      }
+    } else {
+      if (mainWindow.isMinimized()) {
+        mainWindow.restore();
+      }
+      mainWindow.show();
+      mainWindow.focus();
+    }
+  });
+
+  app.on('before-quit', () => {
+    isQuitting = true;
+    if (store && state) {
+      store.saveSync(state);
+    }
+    if (commandBar) {
+      commandBar.destroy();
+      commandBar = null;
+    }
+    if (viewManager) {
+      viewManager.destroyAll();
+      viewManager = null;
+    }
+  });
+
+  void app.whenReady().then(() => {
+    store = new WorkspaceStore();
+    const loaded = store.load();
+    state = loaded.state;
+
+    registerIpcHandlers();
+
+    setupApplicationMenu({
+      openCommandBar,
+      closeCurrentTab,
+      reloadCurrentTab,
+      goBack: goBackCurrentTab,
+      goForward: goForwardCurrentTab,
+      toggleSidebar,
+      copyCurrentUrl: () => copyUrl(),
+      switchSpaceByIndex,
+      switchSpaceDelta,
+      openDevTools: openActiveTabDevTools,
+      openSidebarDevTools: () => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.openDevTools({ mode: 'detach' });
+        }
+      },
+      importFromArc: () => {
+        importFromArc();
+      },
+    });
+
+    createMainWindow(loaded.autoMigratedSummary);
+  });
+}
+
+bootstrap();

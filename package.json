@@ -1,0 +1,26 @@
+{
+  "name": "curve",
+  "version": "0.1.0",
+  "description": "Minimal Chromium browser with Spaces, vertical tabs, folders, and Cmd+T command bar — with one-command Arc migration",
+  "private": true,
+  "main": "dist/main/index.js",
+  "scripts": {
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "start": "npm run build && electron .",
+    "dev": "npm run build && electron .",
+    "migrate-arc": "npm run build && node dist/scripts/migrate-arc.js",
+    "migrate-arc-session": "npm run build && node dist/scripts/migrate-arc-session.js",
+    "package:mac": "npm run build && node scripts/package-mac.mjs",
+    "install:mac": "npm run build && node scripts/package-mac.mjs --install",
+    "test": "npm run build:tests && node --test dist-tests/tests/*.test.js",
+    "build:tests": "node scripts/build.mjs --tests"
+  },
+  "dependencies": {},
+  "devDependencies": {
+    "@types/node": "^22.10.0",
+    "electron": "^35.0.0",
+    "esbuild": "^0.25.0",
+    "typescript": "^5.7.0"
+  }
+}

@@ -1,0 +1,252 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' https: http: data: blob:;"
+    />
+    <title>Curve</title>
+    <link rel="stylesheet" href="./styles.css" />
+    <script defer src="./sidebar.js"></script>
+  </head>
+  <body>
+    <div id="app-shell">
+      <button
+        id="sidebar-expand-btn"
+        type="button"
+        title="Expand Sidebar"
+        aria-label="Expand Sidebar"
+      >
+        <span class="expand-pill-inner" aria-hidden="true">
+          <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+            <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+            <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4" />
+            <path d="M8.75 6.25L10.75 8L8.75 9.75" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </span>
+      </button>
+
+      <aside id="sidebar" aria-label="Browser Sidebar">
+        <div class="sidebar-drag-strip" aria-hidden="true"></div>
+
+        <header id="top-nav">
+          <button
+            id="btn-collapse"
+            class="nav-icon-btn"
+            type="button"
+            title="Toggle Sidebar"
+            aria-label="Toggle Sidebar"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <rect x="2" y="2.5" width="12" height="11" rx="2" stroke="currentColor" stroke-width="1.4" />
+              <line x1="6" y1="2.5" x2="6" y2="13.5" stroke="currentColor" stroke-width="1.4" />
+            </svg>
+          </button>
+
+          <div class="nav-group">
+            <button
+              id="btn-back"
+              class="nav-icon-btn"
+              type="button"
+              title="Back"
+              aria-label="Back"
+              disabled
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <path d="M9.75 3.75L5.5 8L9.75 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button
+              id="btn-forward"
+              class="nav-icon-btn"
+              type="button"
+              title="Forward"
+              aria-label="Forward"
+              disabled
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <path d="M6.25 3.75L10.5 8L6.25 12.25" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+            <button
+              id="btn-reload"
+              class="nav-icon-btn"
+              type="button"
+              title="Reload"
+              aria-label="Reload"
+              disabled
+            >
+              <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+                <path d="M12.75 8A4.75 4.75 0 1 1 11.35 4.65" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" />
+                <path d="M11.6 2.3V5.1H8.8" stroke="currentColor" stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+            </button>
+          </div>
+
+          <button
+            id="btn-devtools"
+            class="nav-icon-btn"
+            type="button"
+            title="Developer Tools"
+            aria-label="Developer Tools"
+          >
+            <svg width="15" height="15" viewBox="0 0 16 16" fill="none">
+              <path d="M5.5 4.75L2.25 8L5.5 11.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M10.5 4.75L13.75 8L10.5 11.25" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round" />
+              <path d="M9.1 3.5L6.9 12.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+          </button>
+        </header>
+
+        <div id="url-pill" role="button" tabindex="0" aria-label="Address bar">
+          <span class="url-pill-icon" aria-hidden="true">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <circle cx="7.25" cy="7.25" r="4.75" stroke="currentColor" stroke-width="1.45" />
+              <path d="M10.9 10.9L13.75 13.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </span>
+          <span id="url-pill-text" class="placeholder">Search or enter URL...</span>
+          <button
+            id="btn-copy-url"
+            class="url-copy-btn"
+            type="button"
+            title="Copy URL"
+            aria-label="Copy URL"
+            hidden
+          >
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <rect x="5.5" y="5.5" width="7.5" height="7.5" rx="1.6" stroke="currentColor" stroke-width="1.35" />
+              <path d="M10.5 5.5V4.2C10.5 3.54 9.96 3 9.3 3H4.2C3.54 3 3 3.54 3 4.2V9.3C3 9.96 3.54 10.5 4.2 10.5H5.5" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+
+        <section id="favorites-section" data-section="favorites" aria-label="Favorites">
+          <div id="favorites-grid"></div>
+          <div id="favorites-drop-hint" aria-hidden="true">Drop to pin as Favorite</div>
+        </section>
+
+        <div id="space-header">
+          <div class="space-header-title-wrap">
+            <span id="space-accent-dot" aria-hidden="true"></span>
+            <h1 id="space-title"></h1>
+          </div>
+          <div class="space-header-actions">
+            <button
+              id="btn-new-folder"
+              class="subtle-icon-btn"
+              type="button"
+              title="New Folder"
+              aria-label="New Folder"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <path d="M2 4.5C2 3.67 2.67 3 3.5 3H6.15C6.55 3 6.93 3.16 7.21 3.44L8.06 4.29C8.2 4.43 8.39 4.5 8.59 4.5H12.5C13.33 4.5 14 5.17 14 6V11.5C14 12.33 13.33 13 12.5 13H3.5C2.67 13 2 12.33 2 11.5V4.5Z" stroke="currentColor" stroke-width="1.35" stroke-linejoin="round" />
+                <path d="M8 6.8V10.7M6.05 8.75H9.95" stroke="currentColor" stroke-width="1.35" stroke-linecap="round" />
+              </svg>
+            </button>
+            <button
+              id="btn-space-options"
+              class="subtle-icon-btn"
+              type="button"
+              title="Space Options"
+              aria-label="Space Options"
+            >
+              <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+                <circle cx="3.5" cy="8" r="1.2" fill="currentColor" />
+                <circle cx="8" cy="8" r="1.2" fill="currentColor" />
+                <circle cx="12.5" cy="8" r="1.2" fill="currentColor" />
+              </svg>
+            </button>
+          </div>
+        </div>
+
+        <div id="tabs-scroll">
+          <section id="pinned-section" data-section="pinned" aria-label="Pinned Tabs">
+            <div id="pinned-list"></div>
+          </section>
+
+          <div id="tabs-divider">
+            <div class="divider-line"></div>
+            <div class="divider-actions">
+              <button id="btn-new-tab" type="button">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 3.25V12.75M3.25 8H12.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <span>New Tab</span>
+              </button>
+              <button id="btn-clear-unpinned" type="button" hidden>Clear</button>
+            </div>
+          </div>
+
+          <section id="unpinned-section" data-section="unpinned" aria-label="Today Tabs">
+            <div id="unpinned-list"></div>
+          </section>
+        </div>
+
+        <footer id="space-switcher" aria-label="Spaces">
+          <div id="space-list" role="tablist"></div>
+          <button
+            id="btn-add-space"
+            class="subtle-icon-btn"
+            type="button"
+            title="New Space"
+            aria-label="New Space"
+          >
+            <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
+              <path d="M8 3.25V12.75M3.25 8H12.75" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </footer>
+      </aside>
+
+      <div id="sidebar-resizer" role="separator" aria-orientation="vertical" aria-label="Resize Sidebar"></div>
+
+      <main id="viewport-shell">
+        <div id="empty-stage">
+          <div id="empty-stage-content">
+            <div class="empty-orb" aria-hidden="true"></div>
+            <h2 id="empty-space-title">Space</h2>
+            <p id="empty-shortcut-hint">Press ⌘T to search or enter a URL</p>
+            <div class="empty-actions">
+              <button id="btn-empty-open-cmd" class="primary-pill-btn" type="button">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <circle cx="7.25" cy="7.25" r="4.5" stroke="currentColor" stroke-width="1.5" />
+                  <path d="M10.75 10.75L13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                </svg>
+                <span>Search or Enter URL</span>
+              </button>
+              <button id="btn-empty-import-arc" class="ghost-pill-btn" type="button">
+                Import from Arc
+              </button>
+            </div>
+          </div>
+        </div>
+      </main>
+    </div>
+
+    <div id="context-menu" class="glass-menu" role="menu" hidden></div>
+
+    <div id="modal-backdrop" hidden>
+      <div id="modal-dialog" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+        <div class="modal-header">
+          <h3 id="modal-title"></h3>
+          <button id="modal-close-btn" class="subtle-icon-btn" type="button" aria-label="Close">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none">
+              <path d="M4 4L12 12M12 4L4 12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+            </svg>
+          </button>
+        </div>
+        <div id="modal-body"></div>
+      </div>
+    </div>
+
+    <div id="toast-container" aria-live="polite" aria-atomic="true">
+      <div id="toast-pill">
+        <span class="toast-dot" aria-hidden="true"></span>
+        <span id="toast-message"></span>
+      </div>
+    </div>
+  </body>
+</html>

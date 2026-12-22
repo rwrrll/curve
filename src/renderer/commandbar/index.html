@@ -1,0 +1,81 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; img-src 'self' https: http: data:; style-src 'self' 'unsafe-inline'; script-src 'self';"
+    />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Command Bar</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="backdrop" role="presentation">
+      <section
+        id="cmdbar-card"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Command Bar"
+      >
+        <div class="input-row">
+          <span id="mode-pill" class="mode-pill mode-new-tab">New Tab</span>
+          <span id="input-icon" class="input-icon" aria-hidden="true"></span>
+          <input
+            id="cmdbar-input"
+            type="text"
+            autocomplete="off"
+            autocorrect="off"
+            autocapitalize="off"
+            spellcheck="false"
+            placeholder="Search tabs, spaces, or enter URL..."
+            aria-label="Search tabs, spaces, or enter URL"
+            aria-autocomplete="list"
+            aria-controls="results"
+          />
+          <button
+            id="esc-badge"
+            class="esc-badge"
+            type="button"
+            tabindex="-1"
+            title="Close (Esc)"
+          >
+            ESC
+          </button>
+        </div>
+
+        <div id="results-divider" class="results-divider"></div>
+
+        <div id="results-section-label" class="results-section-label" hidden></div>
+
+        <div
+          id="results"
+          class="results-list"
+          role="listbox"
+          aria-label="Suggestions"
+        ></div>
+
+        <footer class="footer-bar" aria-hidden="true">
+          <span class="footer-hint">
+            <kbd>↑</kbd><kbd>↓</kbd>
+            <span>Navigate</span>
+          </span>
+          <span class="footer-hint">
+            <kbd>↵</kbd>
+            <span>Open</span>
+          </span>
+          <span class="footer-hint">
+            <kbd>Tab</kbd>
+            <span>Autocomplete</span>
+          </span>
+          <span class="footer-hint">
+            <kbd>Esc</kbd>
+            <span>Close</span>
+          </span>
+        </footer>
+      </section>
+    </div>
+
+    <script src="./commandbar.js" defer></script>
+  </body>
+</html>
