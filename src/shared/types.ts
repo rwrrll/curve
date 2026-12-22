@@ -198,6 +198,9 @@ export const IPC = {
   FIND_STEP: 'arc:find-step',
   FIND_CLOSE: 'arc:find-close',
 
+  // Link Preview Overlay <- Main
+  LINK_PREVIEW_UPDATE: 'arc:link-preview-update',
+
   // Tab Preload -> Main
   TAB_SWIPE_NAV: 'arc:tab-swipe-nav',
 } as const;

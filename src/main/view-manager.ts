@@ -25,6 +25,7 @@ export interface ViewManagerCallbacks {
   onOpenNewTab: (url: string, activate: boolean) => void;
   onShortcut: (event: ShortcutEvent) => void;
   onFindResult?: (tabId: string, result: FindResultPayload) => void;
+  onTargetUrlChange?: (tabId: string, url: string) => void;
 }
 
 const DEFAULT_MAX_LIVE_VIEWS = 24;
@@ -317,6 +318,10 @@ export class ViewManager {
         matches: result.matches,
         finalUpdate: result.finalUpdate,
       });
+    });
+
+    wc.on('update-target-url', (_event, url) => {
+      this.callbacks.onTargetUrlChange?.(tabId, url);
     });
 
 

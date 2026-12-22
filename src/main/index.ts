@@ -44,6 +44,7 @@ import {
 } from './arc-session-migrator';
 import { CommandBarController } from './command-bar-view';
 import { FindBarController } from './find-bar-view';
+import { LinkPreviewController } from './link-preview-view';
 import { ModalController } from './modal-view';
 import { setupApplicationMenu } from './menu';
 import { WorkspaceStore } from './store';
@@ -63,6 +64,7 @@ let mainWindow: BrowserWindow | null = null;
 let viewManager: ViewManager | null = null;
 let commandBar: CommandBarController | null = null;
 let findBar: FindBarController | null = null;
+let linkPreview: LinkPreviewController | null = null;
 let modalOverlay: ModalController | null = null;
 let pendingModalResolve: ((result: ModalResult | null) => void) | null = null;
 let lastFindQuery = '';
@@ -122,6 +124,7 @@ function showToast(message: string): void {
 
 function syncActiveView(): void {
   if (!state || !viewManager) return;
+  linkPreview?.hide();
   if (commandBar?.isOpen()) {
     commandBar.close();
   }
@@ -1158,6 +1161,14 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
         findBar.sendResult(result);
       }
     },
+    onTargetUrlChange: (tabId, url) => {
+      if (!viewManager || !linkPreview) return;
+      if (state?.activeTabId !== tabId || commandBar?.isOpen() || modalOverlay?.isOpen()) {
+        linkPreview.hide();
+        return;
+      }
+      linkPreview.update(url, viewManager.getViewportBounds());
+    },
   }, {
     tabPreloadPath: path.join(__dirname, '../preload/tab-preload.js'),
   });
@@ -1177,6 +1188,13 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
   );
   findBar = fb;
 
+  const lp = new LinkPreviewController(
+    win,
+    path.join(__dirname, '../preload/link-preview-preload.js'),
+    path.join(__dirname, '../renderer/link-preview/index.html'),
+  );
+  linkPreview = lp;
+
   const mo = new ModalController(
     win,
     path.join(__dirname, '../preload/modal-preload.js'),
@@ -1192,8 +1210,14 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     commandBar?.updateBounds();
     modalOverlay?.updateBounds();
     if (viewManager) {
-      findBar?.updateBounds(viewManager.getViewportBounds());
+      const bounds = viewManager.getViewportBounds();
+      findBar?.updateBounds(bounds);
+      linkPreview?.updateBounds(bounds);
     }
+  });
+
+  win.on('blur', () => {
+    linkPreview?.hide();
   });
 
   win.on('swipe', (_event, direction) => {
@@ -1260,6 +1284,10 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     if (findBar === fb) {
       fb.destroy();
       findBar = null;
+    }
+    if (linkPreview === lp) {
+      lp.destroy();
+      linkPreview = null;
     }
     if (modalOverlay === mo) {
       mo.destroy();
@@ -1356,6 +1384,10 @@ function bootstrap(): void {
     if (findBar) {
       findBar.destroy();
       findBar = null;
+    }
+    if (linkPreview) {
+      linkPreview.destroy();
+      linkPreview = null;
     }
     if (modalOverlay) {
       modalOverlay.destroy();

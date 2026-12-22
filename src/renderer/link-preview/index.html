@@ -1,0 +1,66 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'self'; style-src 'self' 'unsafe-inline'; script-src 'self' 'unsafe-inline';"
+    />
+    <title>Link Preview</title>
+    <style>
+      * {
+        box-sizing: border-box;
+        margin: 0;
+        padding: 0;
+      }
+      html,
+      body {
+        width: 100%;
+        height: 100%;
+        background: transparent;
+        overflow: hidden;
+        user-select: none;
+        pointer-events: none;
+        font-family: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Segoe UI', Roboto, sans-serif;
+        -webkit-font-smoothing: antialiased;
+      }
+      #pill {
+        width: 100%;
+        height: 100%;
+        display: flex;
+        align-items: center;
+        padding: 0 10px;
+        border-radius: 7px;
+        background: rgba(24, 26, 32, 0.92);
+        border: 1px solid rgba(255, 255, 255, 0.12);
+        box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
+        font-size: 11.5px;
+        line-height: 1;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+      #host {
+        color: rgba(255, 255, 255, 0.94);
+        font-weight: 500;
+        flex-shrink: 0;
+      }
+      #rest {
+        color: rgba(255, 255, 255, 0.56);
+        overflow: hidden;
+        text-overflow: ellipsis;
+      }
+    </style>
+  </head>
+  <body>
+    <div id="pill"><span id="host"></span><span id="rest"></span></div>
+    <script>
+      const hostEl = document.getElementById('host');
+      const restEl = document.getElementById('rest');
+      window.arcLinkPreview.onUpdate((parts) => {
+        hostEl.textContent = parts.host || '';
+        restEl.textContent = parts.rest || '';
+      });
+    </script>
+  </body>
+</html>
