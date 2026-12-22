@@ -1415,6 +1415,101 @@ body.sidebar-collapsed #viewport-shell {
   box-shadow: 0 0 6px var(--space-accent);
 }
 
+#download-dock {
+  margin: 0 10px 8px;
+  padding: 9px 10px;
+  border-radius: 10px;
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+#download-dock[hidden] {
+  display: none;
+}
+
+#download-dock.is-complete {
+  border-color: rgba(74, 222, 128, 0.35);
+}
+
+.dl-dock-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.dl-dock-name {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(255, 255, 255, 0.92);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.dl-dock-close {
+  border: none;
+  background: transparent;
+  color: rgba(255, 255, 255, 0.5);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 0 2px;
+  flex-shrink: 0;
+}
+
+.dl-dock-close:hover {
+  color: rgba(255, 255, 255, 0.95);
+}
+
+.dl-dock-meta {
+  font-size: 10.5px;
+  color: rgba(255, 255, 255, 0.55);
+}
+
+.dl-dock-bar {
+  width: 100%;
+  height: 3.5px;
+  border-radius: 2px;
+  background: rgba(255, 255, 255, 0.12);
+  overflow: hidden;
+}
+
+.dl-dock-fill {
+  height: 100%;
+  border-radius: 2px;
+  background: var(--space-accent, #6cb9d9);
+  transition: width 120ms linear;
+}
+
+.dl-dock-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.dl-dock-btn {
+  height: 22px;
+  padding: 0 8px;
+  border-radius: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  background: rgba(255, 255, 255, 0.06);
+  color: rgba(255, 255, 255, 0.88);
+  font-size: 11px;
+  cursor: pointer;
+}
+
+.dl-dock-btn:hover {
+  background: rgba(255, 255, 255, 0.14);
+}
+
+#btn-downloads.is-active {
+  color: var(--space-accent, #6cb9d9);
+}
+
 @keyframes spin {
   to {
     transform: rotate(360deg);

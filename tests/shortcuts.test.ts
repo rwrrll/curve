@@ -47,6 +47,10 @@ describe('matchShortcut', () => {
       matchShortcut(key({ key: 'G', code: 'KeyG', meta: true, shift: true }), 'darwin'),
       { kind: 'find-prev' },
     );
+    assert.deepEqual(
+      matchShortcut(key({ key: 'j', code: 'KeyJ', meta: true }), 'darwin'),
+      { kind: 'downloads' },
+    );
   });
 
   it('ignores keyUp and auto-repeat events', () => {

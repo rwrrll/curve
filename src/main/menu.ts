@@ -21,6 +21,7 @@ export interface MenuActions {
   makeDefaultBrowser: () => void;
   openFindBar: () => void;
   findStep: (forward: boolean) => void;
+  toggleDownloads: () => void;
 }
 
 export function setupApplicationMenu(actions: MenuActions): void {
@@ -153,6 +154,11 @@ export function setupApplicationMenu(actions: MenuActions): void {
           label: 'Toggle Sidebar',
           accelerator: 'CmdOrCtrl+S',
           click: () => actions.toggleSidebar(),
+        },
+        {
+          label: 'Downloads',
+          accelerator: 'CmdOrCtrl+J',
+          click: () => actions.toggleDownloads(),
         },
         { type: 'separator' },
         {

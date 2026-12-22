@@ -43,6 +43,8 @@ import {
   scheduleArcStorageMigration,
 } from './arc-session-migrator';
 import { CommandBarController } from './command-bar-view';
+import { DownloadManager } from './download-manager';
+import { DownloadsOverlayController } from './downloads-view';
 import { FindBarController } from './find-bar-view';
 import { LinkPreviewController } from './link-preview-view';
 import { ModalController } from './modal-view';
@@ -66,6 +68,8 @@ let commandBar: CommandBarController | null = null;
 let findBar: FindBarController | null = null;
 let linkPreview: LinkPreviewController | null = null;
 let modalOverlay: ModalController | null = null;
+let downloadsOverlay: DownloadsOverlayController | null = null;
+let downloadManager: DownloadManager | null = null;
 let pendingModalResolve: ((result: ModalResult | null) => void) | null = null;
 let lastFindQuery = '';
 let findTabId: string | null = null;
@@ -696,6 +700,9 @@ function handleShortcut(event: ShortcutEvent): void {
     case 'find-prev':
       findStep(false);
       break;
+    case 'downloads':
+      downloadsOverlay?.toggle(downloadManager?.getDownloads() ?? []);
+      break;
   }
 }
 
@@ -1016,6 +1023,26 @@ function registerIpcHandlers(): void {
     closeFindBar(true);
   });
 
+  ipcMain.handle(IPC.DOWNLOADS_GET, () => downloadManager?.getDownloads() ?? []);
+  ipcMain.handle(IPC.DOWNLOADS_OPEN_OVERLAY, (): void => {
+    downloadsOverlay?.open(downloadManager?.getDownloads() ?? []);
+  });
+  ipcMain.handle(IPC.DOWNLOADS_CLOSE_OVERLAY, (): void => {
+    downloadsOverlay?.close();
+  });
+  ipcMain.handle(IPC.DOWNLOAD_OPEN_FILE, (_ev, id: string): void => {
+    downloadManager?.openFile(id);
+  });
+  ipcMain.handle(IPC.DOWNLOAD_SHOW_IN_FINDER, (_ev, id: string): void => {
+    downloadManager?.showInFinder(id);
+  });
+  ipcMain.handle(IPC.DOWNLOAD_CANCEL, (_ev, id: string): void => {
+    downloadManager?.cancel(id);
+  });
+  ipcMain.handle(IPC.DOWNLOAD_CLEAR_FINISHED, (): void => {
+    downloadManager?.clearFinished();
+  });
+
   ipcMain.on(IPC.TAB_SWIPE_NAV, (_event, direction: 'back' | 'forward'): void => {
     if (direction === 'back') {
       goBackCurrentTab();
@@ -1163,7 +1190,12 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     },
     onTargetUrlChange: (tabId, url) => {
       if (!viewManager || !linkPreview) return;
-      if (state?.activeTabId !== tabId || commandBar?.isOpen() || modalOverlay?.isOpen()) {
+      if (
+        state?.activeTabId !== tabId ||
+        commandBar?.isOpen() ||
+        modalOverlay?.isOpen() ||
+        downloadsOverlay?.isOpen()
+      ) {
         linkPreview.hide();
         return;
       }
@@ -1202,6 +1234,13 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
   );
   modalOverlay = mo;
 
+  const dl = new DownloadsOverlayController(
+    win,
+    path.join(__dirname, '../preload/downloads-preload.js'),
+    path.join(__dirname, '../renderer/downloads/index.html'),
+  );
+  downloadsOverlay = dl;
+
   vm.setLayout(getLayout(state));
 
   win.on('resize', () => {
@@ -1209,6 +1248,7 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     viewManager?.setLayout(getLayout(state));
     commandBar?.updateBounds();
     modalOverlay?.updateBounds();
+    downloadsOverlay?.updateBounds();
     if (viewManager) {
       const bounds = viewManager.getViewportBounds();
       findBar?.updateBounds(bounds);
@@ -1292,6 +1332,10 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     if (modalOverlay === mo) {
       mo.destroy();
       modalOverlay = null;
+    }
+    if (downloadsOverlay === dl) {
+      dl.destroy();
+      downloadsOverlay = null;
     }
     if (pendingModalResolve) {
       pendingModalResolve(null);
@@ -1393,6 +1437,10 @@ function bootstrap(): void {
       modalOverlay.destroy();
       modalOverlay = null;
     }
+    if (downloadsOverlay) {
+      downloadsOverlay.destroy();
+      downloadsOverlay = null;
+    }
     if (viewManager) {
       viewManager.destroyAll();
       viewManager = null;
@@ -1417,6 +1465,9 @@ function bootstrap(): void {
       openCommandBar,
       openFindBar,
       findStep,
+      toggleDownloads: () => {
+        downloadsOverlay?.toggle(downloadManager?.getDownloads() ?? []);
+      },
       closeCurrentTab,
       reopenClosedTab: () => {
         reopenClosedTab();
@@ -1444,6 +1495,17 @@ function bootstrap(): void {
       },
       makeDefaultBrowser,
     });
+
+    downloadManager = new DownloadManager(
+      () => mainWindow,
+      (downloads) => {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          mainWindow.webContents.send(IPC.DOWNLOADS_UPDATE, downloads);
+        }
+        downloadsOverlay?.sendUpdate(downloads);
+      },
+    );
+    downloadManager.attach();
 
     createMainWindow(loaded.autoMigratedSummary);
     while (pendingExternalUrls.length > 0) {

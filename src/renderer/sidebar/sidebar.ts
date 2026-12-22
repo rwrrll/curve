@@ -1,3 +1,4 @@
+import { formatBytes, type DownloadRecord } from '../../shared/downloads';
 import type {
   AppSnapshot,
   DropTarget,
@@ -1443,6 +1444,142 @@ async function init(): Promise<void> {
   window.arcSidebar.onToast((toast) => {
     showToast(toast);
   });
+
+  const downloadDock = document.getElementById('download-dock') as HTMLDivElement | null;
+  const downloadsBtn = document.getElementById('btn-downloads') as HTMLButtonElement | null;
+  let dismissedCompletedId: string | null = null;
+  let dismissTimer: number | null = null;
+
+  downloadsBtn?.addEventListener('click', () => {
+    void window.arcSidebar.openDownloadsOverlay();
+  });
+
+  function renderDownloadsDock(downloads: DownloadRecord[]): void {
+    const active = downloads.filter((d) => d.status === 'progressing');
+    if (downloadsBtn) {
+      downloadsBtn.hidden = downloads.length === 0;
+      downloadsBtn.classList.toggle('is-active', active.length > 0);
+    }
+    if (!downloadDock) return;
+
+    const latest = active[0] ?? downloads[0];
+    if (!latest) {
+      downloadDock.hidden = true;
+      downloadDock.replaceChildren();
+      return;
+    }
+
+    if (latest.status !== 'progressing' && latest.id === dismissedCompletedId) {
+      downloadDock.hidden = true;
+      downloadDock.replaceChildren();
+      return;
+    }
+
+    if (latest.status === 'completed') {
+      if (dismissTimer !== null) window.clearTimeout(dismissTimer);
+      dismissTimer = window.setTimeout(() => {
+        dismissedCompletedId = latest.id;
+        downloadDock.hidden = true;
+      }, 10_000);
+    } else if (dismissTimer !== null) {
+      window.clearTimeout(dismissTimer);
+      dismissTimer = null;
+    }
+
+    downloadDock.hidden = false;
+    downloadDock.classList.toggle('is-complete', latest.status === 'completed');
+    downloadDock.replaceChildren();
+
+    const top = document.createElement('div');
+    top.className = 'dl-dock-top';
+
+    const name = document.createElement('div');
+    name.className = 'dl-dock-name';
+    name.textContent =
+      latest.status === 'completed'
+        ? `✓ ${latest.filename}`
+        : active.length > 1
+          ? `${latest.filename} (+${active.length - 1})`
+          : latest.filename;
+    name.title = latest.filename;
+
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.className = 'dl-dock-close';
+    close.textContent = '×';
+    close.title = latest.status === 'progressing' ? 'Cancel download' : 'Dismiss';
+    close.addEventListener('click', () => {
+      if (latest.status === 'progressing') {
+        void window.arcSidebar.cancelDownload(latest.id);
+      } else {
+        dismissedCompletedId = latest.id;
+        downloadDock.hidden = true;
+      }
+    });
+
+    top.append(name, close);
+    downloadDock.appendChild(top);
+
+    if (latest.status === 'progressing') {
+      const meta = document.createElement('div');
+      meta.className = 'dl-dock-meta';
+      const pct =
+        latest.totalBytes > 0
+          ? Math.round((latest.receivedBytes / latest.totalBytes) * 100)
+          : null;
+      meta.textContent =
+        latest.totalBytes > 0
+          ? `${formatBytes(latest.receivedBytes)} / ${formatBytes(latest.totalBytes)} (${pct}%)`
+          : `${formatBytes(latest.receivedBytes)} · Downloading…`;
+      downloadDock.appendChild(meta);
+
+      const bar = document.createElement('div');
+      bar.className = 'dl-dock-bar';
+      const fill = document.createElement('div');
+      fill.className = 'dl-dock-fill';
+      fill.style.width = `${pct !== null ? Math.max(4, pct) : 35}%`;
+      bar.appendChild(fill);
+      downloadDock.appendChild(bar);
+    } else if (latest.status === 'completed') {
+      const actions = document.createElement('div');
+      actions.className = 'dl-dock-actions';
+
+      const openBtn = document.createElement('button');
+      openBtn.type = 'button';
+      openBtn.className = 'dl-dock-btn';
+      openBtn.textContent = 'Open';
+      openBtn.addEventListener('click', () => {
+        void window.arcSidebar.openDownloadedFile(latest.id);
+      });
+
+      const finderBtn = document.createElement('button');
+      finderBtn.type = 'button';
+      finderBtn.className = 'dl-dock-btn';
+      finderBtn.textContent = 'Finder';
+      finderBtn.addEventListener('click', () => {
+        void window.arcSidebar.showDownloadInFinder(latest.id);
+      });
+
+      const allBtn = document.createElement('button');
+      allBtn.type = 'button';
+      allBtn.className = 'dl-dock-btn';
+      allBtn.textContent = 'All';
+      allBtn.addEventListener('click', () => {
+        void window.arcSidebar.openDownloadsOverlay();
+      });
+
+      actions.append(openBtn, finderBtn, allBtn);
+      downloadDock.appendChild(actions);
+    } else {
+      const meta = document.createElement('div');
+      meta.className = 'dl-dock-meta';
+      meta.textContent = latest.status === 'cancelled' ? 'Cancelled' : 'Interrupted';
+      downloadDock.appendChild(meta);
+    }
+  }
+
+  window.arcSidebar.onDownloadsUpdate(renderDownloadsDock);
+  void window.arcSidebar.getDownloads().then(renderDownloadsDock);
 
   const initial = await window.arcSidebar.getSnapshot();
   render(initial);

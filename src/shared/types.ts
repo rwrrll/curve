@@ -1,3 +1,5 @@
+import type { DownloadRecord } from './downloads';
+
 export interface SpaceTheme {
   /** Primary accent/mid-tone hex color, e.g. "#6cb9d9" */
   accent: string;
@@ -201,6 +203,16 @@ export const IPC = {
   // Link Preview Overlay <- Main
   LINK_PREVIEW_UPDATE: 'arc:link-preview-update',
 
+  // Downloads <-> Main
+  DOWNLOADS_UPDATE: 'arc:downloads-update',
+  DOWNLOADS_GET: 'arc:downloads-get',
+  DOWNLOADS_OPEN_OVERLAY: 'arc:downloads-open-overlay',
+  DOWNLOADS_CLOSE_OVERLAY: 'arc:downloads-close-overlay',
+  DOWNLOAD_OPEN_FILE: 'arc:download-open-file',
+  DOWNLOAD_SHOW_IN_FINDER: 'arc:download-show-in-finder',
+  DOWNLOAD_CANCEL: 'arc:download-cancel',
+  DOWNLOAD_CLEAR_FINISHED: 'arc:download-clear-finished',
+
   // Tab Preload -> Main
   TAB_SWIPE_NAV: 'arc:tab-swipe-nav',
 } as const;
@@ -298,6 +310,25 @@ export interface SidebarBridge {
   openDevTools(): Promise<void>;
   showContextMenu(items: NativeContextMenuItem[]): Promise<string | null>;
   openModal(payload: ModalOpenPayload): Promise<ModalResult | null>;
+
+  getDownloads(): Promise<DownloadRecord[]>;
+  onDownloadsUpdate(cb: (downloads: DownloadRecord[]) => void): () => void;
+  openDownloadsOverlay(): Promise<void>;
+  openDownloadedFile(id: string): Promise<void>;
+  showDownloadInFinder(id: string): Promise<void>;
+  cancelDownload(id: string): Promise<void>;
+  clearFinishedDownloads(): Promise<void>;
+}
+
+export interface DownloadsBridge {
+  getDownloads(): Promise<DownloadRecord[]>;
+  onUpdate(cb: (downloads: DownloadRecord[]) => void): () => void;
+  openFile(id: string): Promise<void>;
+  showInFinder(id: string): Promise<void>;
+  cancel(id: string): Promise<void>;
+  clearFinished(): Promise<void>;
+  copyUrl(url: string): Promise<void>;
+  close(): Promise<void>;
 }
 
 export interface CommandBarBridge {

@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { DownloadRecord } from '../shared/downloads';
 import {
   IPC,
   type AppSnapshot,
@@ -90,6 +91,24 @@ const api: SidebarBridge = {
     ipcRenderer.invoke(IPC.SHOW_CONTEXT_MENU, items),
   openModal: (payload: ModalOpenPayload): Promise<ModalResult | null> =>
     ipcRenderer.invoke(IPC.OPEN_MODAL, payload),
+
+  getDownloads: (): Promise<DownloadRecord[]> => ipcRenderer.invoke(IPC.DOWNLOADS_GET),
+  onDownloadsUpdate: (cb: (downloads: DownloadRecord[]) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, downloads: DownloadRecord[]) => {
+      cb(downloads);
+    };
+    ipcRenderer.on(IPC.DOWNLOADS_UPDATE, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC.DOWNLOADS_UPDATE, listener);
+    };
+  },
+  openDownloadsOverlay: (): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOADS_OPEN_OVERLAY),
+  openDownloadedFile: (id: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.DOWNLOAD_OPEN_FILE, id),
+  showDownloadInFinder: (id: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.DOWNLOAD_SHOW_IN_FINDER, id),
+  cancelDownload: (id: string): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOAD_CANCEL, id),
+  clearFinishedDownloads: (): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOAD_CLEAR_FINISHED),
 };
 
 contextBridge.exposeInMainWorld('arcSidebar', api);

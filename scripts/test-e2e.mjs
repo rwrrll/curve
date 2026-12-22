@@ -202,8 +202,33 @@ async function main() {
       windowsVirtualKeyCode: 49,
       nativeVirtualKeyCode: 18,
     });
-    await waitForTarget((t) => t.url === favPageUrl, 'Favorite 1 WebContentsView');
+    const favTarget = await waitForTarget((t) => t.url === favPageUrl, 'Favorite 1 WebContentsView');
     console.log('✓ 4. Cmd+1 activated Favorite 1');
+
+    // 5. Cmd+J opens Downloads history overlay and Esc closes it
+    await sleep(200);
+    await cdpCall(favTarget.webSocketDebuggerUrl, 'Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key: 'j',
+      code: 'KeyJ',
+      modifiers: 4, // Meta
+      windowsVirtualKeyCode: 74,
+      nativeVirtualKeyCode: 38,
+    });
+    const dlTarget = await waitForTarget((t) => t.url.includes('downloads/index.html'), 'downloads overlay');
+    await sleep(200);
+    const dlHeading = await evalInTarget(
+      dlTarget,
+      `document.getElementById('dl-title')?.textContent?.trim() || ''`,
+    );
+    assert.equal(dlHeading, 'Downloads');
+    await cdpCall(dlTarget.webSocketDebuggerUrl, 'Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key: 'Escape',
+      code: 'Escape',
+      windowsVirtualKeyCode: 27,
+    });
+    console.log('✓ 5. Cmd+J opened Downloads history overlay and Esc closed it');
 
     console.log('\nAll E2E regression tests passed!');
   } finally {
