@@ -24,7 +24,7 @@ No accounts. No cloud sync lock-in. No AI sidebars. Just your tabs on your machi
 
 ## Quick Start (macOS — ~30 seconds)
 
-1. Download **`Curve-0.1.1-mac-arm64.dmg`** (or `.zip`) from the [**Latest Release**](https://github.com/rwrrll/curve/releases/latest).
+1. Download **`Curve-0.1.2-mac-arm64.dmg`** (or `.zip`) from the [**Latest Release**](https://github.com/rwrrll/curve/releases/latest).
 2. Drag **Curve** into `/Applications` and open it.
 3. On first launch, Curve automatically detects your Arc files and pops up a migration prompt with four choices:
    - **Migrate Everything** — imports all **Spaces** (with theme colors), **Favorites**, **Folders**, **Tabs**, plus decrypts your **Arc Cookies** (one macOS Keychain prompt for `"Arc Safe Storage"`) and copies `Local Storage`, `IndexedDB`, `Session Storage`, and `WebStorage` on a 1-second restart so you stay logged in everywhere.
