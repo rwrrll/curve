@@ -37,7 +37,8 @@ export type ShortcutEvent =
         | 'find-next'
         | 'find-prev';
     }
-  | { kind: 'space-index'; index: number };
+  | { kind: 'space-index'; index: number }
+  | { kind: 'favorite-index'; index: number };
 
 export interface ViewManagerCallbacks {
   onTabMetadataUpdate: (tabId: string, patch: { title?: string; url?: string; favicon?: string }) => void;
@@ -76,6 +77,9 @@ function matchShortcut(input: Input): ShortcutEvent | null {
         return { kind: 'find' };
       case 'g':
         return { kind: 'find-next' };
+    }
+    if (/^[1-9]$/.test(key)) {
+      return { kind: 'favorite-index', index: Number(key) - 1 };
     }
   }
 

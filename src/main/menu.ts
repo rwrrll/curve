@@ -11,6 +11,7 @@ export interface MenuActions {
   goForward: () => void;
   toggleSidebar: () => void;
   copyCurrentUrl: () => void;
+  activateFavoriteByIndex: (index: number) => void;
   switchSpaceByIndex: (index: number) => void;
   switchSpaceDelta: (delta: -1 | 1) => void;
   openDevTools: () => void;
@@ -22,6 +23,15 @@ export interface MenuActions {
 
 export function setupApplicationMenu(actions: MenuActions): void {
   const isMac = process.platform === 'darwin';
+
+  const favoriteIndexItems: MenuItemConstructorOptions[] = Array.from(
+    { length: 9 },
+    (_, index): MenuItemConstructorOptions => ({
+      label: `Favorite ${index + 1}`,
+      accelerator: `CmdOrCtrl+${index + 1}`,
+      click: () => actions.activateFavoriteByIndex(index),
+    })
+  );
 
   const spaceIndexItems: MenuItemConstructorOptions[] = Array.from(
     { length: 9 },
@@ -190,6 +200,8 @@ export function setupApplicationMenu(actions: MenuActions): void {
         },
         { type: 'separator' },
         ...spaceIndexItems,
+        { type: 'separator' },
+        ...favoriteIndexItems,
       ],
     },
     {

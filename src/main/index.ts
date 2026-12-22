@@ -225,6 +225,15 @@ function closeCurrentTab(forceDelete = false): void {
   closeTabById(state.activeTabId, forceDelete);
 }
 
+function activateFavoriteByIndex(index: number): void {
+  if (!state) return;
+  const tabId = state.favoriteIds[index];
+  if (!tabId || state.items[tabId]?.type !== 'tab') return;
+  state = ops.activateTab(state, tabId);
+  syncActiveView();
+  broadcastState();
+}
+
 function reopenClosedTab(): boolean {
   if (!state || closedTabs.length === 0) return false;
   const entry = closedTabs.pop();
@@ -684,6 +693,9 @@ function handleShortcut(event: ShortcutEvent): void {
     case 'space-index':
       switchSpaceByIndex(event.index);
       break;
+    case 'favorite-index':
+      activateFavoriteByIndex(event.index);
+      break;
     case 'find':
       openFindBar();
       break;
@@ -730,7 +742,7 @@ function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
     if (code === 'BracketLeft' || key === '[') return { kind: 'back' };
     if (code === 'BracketRight' || key === ']') return { kind: 'forward' };
     const digitIndex = parseDigitIndex(input);
-    if (digitIndex !== null) return { kind: 'space-index', index: digitIndex };
+    if (digitIndex !== null) return { kind: 'favorite-index', index: digitIndex };
   }
 
   if (primary && input.shift && !input.alt && (!isMac || !input.control)) {
@@ -1357,6 +1369,7 @@ function bootstrap(): void {
       goForward: goForwardCurrentTab,
       toggleSidebar,
       copyCurrentUrl: () => copyUrl(),
+      activateFavoriteByIndex,
       switchSpaceByIndex,
       switchSpaceDelta,
       openDevTools: openActiveTabDevTools,
