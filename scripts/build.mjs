@@ -82,6 +82,21 @@ async function buildApp() {
     );
   }
 
+  if (fs.existsSync('src/preload/tab-preload.ts')) {
+    jobs.push(
+      esbuild.build({
+        entryPoints: ['src/preload/tab-preload.ts'],
+        outfile: 'dist/preload/tab-preload.js',
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        target: 'node22',
+        external: ['electron'],
+        sourcemap: true,
+      })
+    );
+  }
+
   if (fs.existsSync('src/renderer/sidebar/sidebar.ts')) {
     jobs.push(
       esbuild.build({

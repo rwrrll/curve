@@ -120,11 +120,17 @@ export class ViewManager {
   private mountedView: WebContentsView | null = null;
   private layout: ViewLayout = { sidebarWidth: 244, sidebarCollapsed: false, frameInset: 8 };
   private readonly maxLiveViews: number;
+  private readonly tabPreloadPath?: string;
 
-  constructor(win: BrowserWindow, callbacks: ViewManagerCallbacks, options?: { maxLiveViews?: number }) {
+  constructor(
+    win: BrowserWindow,
+    callbacks: ViewManagerCallbacks,
+    options?: { maxLiveViews?: number; tabPreloadPath?: string }
+  ) {
     this.win = win;
     this.callbacks = callbacks;
     this.maxLiveViews = Math.max(1, options?.maxLiveViews ?? DEFAULT_MAX_LIVE_VIEWS);
+    this.tabPreloadPath = options?.tabPreloadPath;
   }
 
   setLayout(layout: ViewLayout): void {
@@ -335,6 +341,7 @@ export class ViewManager {
 
     const view = new WebContentsView({
       webPreferences: {
+        preload: this.tabPreloadPath,
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,

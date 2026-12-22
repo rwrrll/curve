@@ -885,6 +885,14 @@ function registerIpcHandlers(): void {
     closeFindBar(true);
   });
 
+  ipcMain.on(IPC.TAB_SWIPE_NAV, (_event, direction: 'back' | 'forward'): void => {
+    if (direction === 'back') {
+      goBackCurrentTab();
+    } else if (direction === 'forward') {
+      goForwardCurrentTab();
+    }
+  });
+
   ipcMain.handle(IPC.CMDBAR_ACTION, (_event, action: CommandBarAction): void => {
     commandBar?.close();
     if (!state) return;
@@ -1022,6 +1030,8 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
         findBar.sendResult(result);
       }
     },
+  }, {
+    tabPreloadPath: path.join(__dirname, '../preload/tab-preload.js'),
   });
   viewManager = vm;
 

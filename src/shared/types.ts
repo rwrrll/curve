@@ -190,6 +190,9 @@ export const IPC = {
   FIND_QUERY: 'arc:find-query',
   FIND_STEP: 'arc:find-step',
   FIND_CLOSE: 'arc:find-close',
+
+  // Tab Preload -> Main
+  TAB_SWIPE_NAV: 'arc:tab-swipe-nav',
 } as const;
 
 export interface FindResultPayload {

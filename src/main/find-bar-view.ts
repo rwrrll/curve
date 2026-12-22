@@ -1,8 +1,8 @@
 import { BrowserWindow, WebContentsView, type Rectangle } from 'electron';
 import { IPC, type FindResultPayload } from '../shared/types';
 
-const FIND_BAR_WIDTH = 348;
-const FIND_BAR_HEIGHT = 54;
+const FIND_BAR_WIDTH = 404;
+const FIND_BAR_HEIGHT = 96;
 
 export class FindBarController {
   private readonly win: BrowserWindow;
