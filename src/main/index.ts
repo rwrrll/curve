@@ -41,6 +41,7 @@ import { FindBarController } from './find-bar-view';
 import { ModalController } from './modal-view';
 import { setupApplicationMenu } from './menu';
 import { WorkspaceStore } from './store';
+import { checkForUpdates, initAutoUpdater } from './updater';
 import { ViewManager, type ShortcutEvent, type ViewLayout } from './view-manager';
 
 const FRAME_INSET = 8;
@@ -1482,9 +1483,13 @@ function bootstrap(): void {
       importFromArc: () => {
         void promptArcMigration({ automatic: false });
       },
+      checkForUpdates: () => {
+        checkForUpdates(true);
+      },
     });
 
     createMainWindow(loaded.autoMigratedSummary);
+    initAutoUpdater(() => mainWindow);
   });
 }
 

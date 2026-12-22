@@ -17,6 +17,7 @@ export interface MenuActions {
   openDevTools: () => void;
   openSidebarDevTools: () => void;
   importFromArc: () => void;
+  checkForUpdates: () => void;
   openFindBar: () => void;
   findStep: (forward: boolean) => void;
 }
@@ -49,6 +50,10 @@ export function setupApplicationMenu(actions: MenuActions): void {
             label: app.name,
             submenu: [
               { role: 'about' },
+              {
+                label: 'Check for Updates…',
+                click: () => actions.checkForUpdates(),
+              },
               { type: 'separator' },
               { role: 'services' },
               { type: 'separator' },

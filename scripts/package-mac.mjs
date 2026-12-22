@@ -275,7 +275,24 @@ function main() {
       notarizeArtifact(dmgPath, notaryAuthArgs);
       stapleArtifact(dmgPath);
     }
-    console.log(`Release artifacts:\n  ${dmgPath}\n  ${zipPath}`);
+    const manifestPath = path.join(RELEASE_DIR, 'latest-mac-arm64.json');
+    const zipFileName = path.basename(zipPath);
+    const manifest = {
+      currentRelease: pkg.version,
+      releases: [
+        {
+          version: pkg.version,
+          updateTo: {
+            version: pkg.version,
+            name: `${APP_NAME} ${pkg.version}`,
+            pub_date: new Date().toISOString(),
+            url: `https://github.com/rwrrll/curve/releases/download/v${pkg.version}/${zipFileName}`,
+          },
+        },
+      ],
+    };
+    fs.writeFileSync(manifestPath, `${JSON.stringify(manifest, null, 2)}\n`, 'utf8');
+    console.log(`Release artifacts:\n  ${dmgPath}\n  ${zipPath}\n  ${manifestPath}`);
   }
 
   if (NOTARIZE) {
