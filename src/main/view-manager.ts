@@ -23,6 +23,7 @@ export type ShortcutEvent =
         | 'cmdbar-nav'
         | 'close-tab'
         | 'close-tab-force'
+        | 'reopen-closed-tab'
         | 'reload'
         | 'reload-hard'
         | 'toggle-sidebar'
@@ -82,6 +83,8 @@ function matchShortcut(input: Input): ShortcutEvent | null {
     switch (key) {
       case 'w':
         return { kind: 'close-tab-force' };
+      case 't':
+        return { kind: 'reopen-closed-tab' };
       case 'c':
         return { kind: 'copy-url' };
       case 'r':

@@ -7,6 +7,7 @@ import {
   dialog,
   ipcMain,
   session,
+  webContents,
   type Input,
   type MessageBoxOptions,
 } from 'electron';
@@ -185,9 +186,34 @@ function findStep(forward: boolean): void {
   });
 }
 
+interface ClosedTabEntry {
+  tab: TabItem;
+  section: 'favorites' | 'pinned' | 'unpinned';
+  spaceId?: string;
+  parentFolderId?: string;
+  wasDeleted: boolean;
+}
+
+const MAX_CLOSED_TABS = 25;
+const closedTabs: ClosedTabEntry[] = [];
+
 function closeTabById(tabId: string, forceDelete = false): void {
   if (!state) return;
+  const existing = state.items[tabId];
+  const loc = ops.findItemLocation(state, tabId);
   const res = ops.closeTab(state, tabId, forceDelete);
+  if (existing?.type === 'tab' && loc) {
+    closedTabs.push({
+      tab: { ...existing },
+      section: loc.section,
+      spaceId: loc.spaceId,
+      parentFolderId: loc.parentFolderId,
+      wasDeleted: res.deleted,
+    });
+    if (closedTabs.length > MAX_CLOSED_TABS) {
+      closedTabs.shift();
+    }
+  }
   state = res.state;
   viewManager?.unloadTab(res.unloadedTabId);
   syncActiveView();
@@ -197,6 +223,91 @@ function closeTabById(tabId: string, forceDelete = false): void {
 function closeCurrentTab(forceDelete = false): void {
   if (!state?.activeTabId) return;
   closeTabById(state.activeTabId, forceDelete);
+}
+
+function reopenClosedTab(): boolean {
+  if (!state || closedTabs.length === 0) return false;
+  const entry = closedTabs.pop();
+  if (!entry) return false;
+
+  if (!entry.wasDeleted && state.items[entry.tab.id]?.type === 'tab') {
+    state = ops.activateTab(state, entry.tab.id);
+    syncActiveView();
+    broadcastState();
+    return true;
+  }
+
+  const targetSpaceId =
+    entry.spaceId && state.spaces.some((s) => s.id === entry.spaceId)
+      ? entry.spaceId
+      : state.activeSpaceId;
+  const targetFolderId =
+    entry.parentFolderId && state.items[entry.parentFolderId]?.type === 'folder'
+      ? entry.parentFolderId
+      : undefined;
+
+  const created = ops.createTab(state, {
+    url: entry.tab.url,
+    title: entry.tab.title,
+    pinned: entry.section === 'pinned' || entry.section === 'favorites',
+    folderId: targetFolderId,
+    spaceId: targetSpaceId,
+    activate: true,
+  });
+  state = created.state;
+
+  if (entry.section === 'favorites') {
+    state = ops.moveItem(state, created.tabId, {
+      spaceId: targetSpaceId,
+      section: 'favorites',
+      index: state.favoriteIds.length,
+    });
+    state = ops.activateTab(state, created.tabId);
+  }
+
+  syncActiveView();
+  broadcastState();
+  return true;
+}
+
+function undoOrReopenClosedTab(): void {
+  const focused = webContents.getFocusedWebContents();
+  if (!focused || focused.isDestroyed()) {
+    reopenClosedTab();
+    return;
+  }
+
+  if (closedTabs.length === 0) {
+    focused.undo();
+    return;
+  }
+
+  void focused
+    .executeJavaScript(
+      `(() => {
+        const el = document.activeElement;
+        if (!el) return false;
+        const tag = el.tagName;
+        if (tag === 'TEXTAREA') return !el.readOnly && !el.disabled;
+        if (tag === 'INPUT') {
+          const t = (el.type || 'text').toLowerCase();
+          return !['button','checkbox','color','file','hidden','image','radio','range','reset','submit'].includes(t)
+            && !el.readOnly && !el.disabled;
+        }
+        return Boolean(el.isContentEditable);
+      })()`,
+      true,
+    )
+    .then((isEditable) => {
+      if (isEditable) {
+        if (!focused.isDestroyed()) focused.undo();
+      } else {
+        reopenClosedTab();
+      }
+    })
+    .catch(() => {
+      if (!focused.isDestroyed()) focused.undo();
+    });
 }
 
 function reloadCurrentTab(ignoreCache = false): void {
@@ -540,6 +651,9 @@ function handleShortcut(event: ShortcutEvent): void {
     case 'close-tab-force':
       closeCurrentTab(true);
       break;
+    case 'reopen-closed-tab':
+      reopenClosedTab();
+      break;
     case 'reload':
       reloadCurrentTab(false);
       break;
@@ -623,6 +737,7 @@ function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
     if (code === 'KeyC' || key === 'c') return { kind: 'copy-url' };
     if (code === 'KeyR' || key === 'r') return { kind: 'reload-hard' };
     if (code === 'KeyW' || key === 'w') return { kind: 'close-tab-force' };
+    if (code === 'KeyT' || key === 't') return { kind: 'reopen-closed-tab' };
     if (code === 'KeyG' || key === 'g') return { kind: 'find-prev' };
   }
 
@@ -1233,6 +1348,10 @@ function bootstrap(): void {
       openFindBar,
       findStep,
       closeCurrentTab,
+      reopenClosedTab: () => {
+        reopenClosedTab();
+      },
+      undoOrReopenClosedTab,
       reloadCurrentTab,
       goBack: goBackCurrentTab,
       goForward: goForwardCurrentTab,

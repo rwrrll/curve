@@ -4,6 +4,8 @@ import type { CommandBarMode } from '../shared/types';
 export interface MenuActions {
   openCommandBar: (mode: CommandBarMode) => void;
   closeCurrentTab: (forceDelete?: boolean) => void;
+  reopenClosedTab: () => void;
+  undoOrReopenClosedTab: () => void;
   reloadCurrentTab: (ignoreCache?: boolean) => void;
   goBack: () => void;
   goForward: () => void;
@@ -73,6 +75,11 @@ export function setupApplicationMenu(actions: MenuActions): void {
           accelerator: 'CmdOrCtrl+Shift+W',
           click: () => actions.closeCurrentTab(true),
         },
+        {
+          label: 'Reopen Closed Tab',
+          accelerator: 'CmdOrCtrl+Shift+T',
+          click: () => actions.reopenClosedTab(),
+        },
         { type: 'separator' },
         {
           label: 'Import from Arc...',
@@ -84,7 +91,11 @@ export function setupApplicationMenu(actions: MenuActions): void {
     {
       label: 'Edit',
       submenu: [
-        { role: 'undo' },
+        {
+          label: 'Undo',
+          accelerator: 'CmdOrCtrl+Z',
+          click: () => actions.undoOrReopenClosedTab(),
+        },
         { role: 'redo' },
         { type: 'separator' },
         { role: 'cut' },
