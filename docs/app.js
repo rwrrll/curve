@@ -1194,15 +1194,34 @@
   const keycapHudEl = document.getElementById('demo-keycap-hud');
   const keycapKeysEl = document.getElementById('demo-keycap-keys');
   const keycapLabelEl = document.getElementById('demo-keycap-label');
+  const chapterCardEl = document.getElementById('demo-chapter-card');
+  const chapterKickerEl = document.getElementById('demo-chapter-kicker');
+  const chapterHeadlineEl = document.getElementById('demo-chapter-headline');
+  const chapterSubEl = document.getElementById('demo-chapter-sub');
+  const chapterKbdEl = document.getElementById('demo-chapter-kbd');
 
   let tourIndex = 0;
   let tourPlaying = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
   let tourTimers = [];
   let keycapTimer = null;
 
+  function hideChapterCard() {
+    chapterCardEl?.classList.remove('is-visible');
+  }
+
+  function showChapterCard(idx, step) {
+    if (!chapterCardEl) return;
+    if (chapterKickerEl) chapterKickerEl.textContent = `0${idx + 1} / 0${TOUR_STEPS.length}`;
+    if (chapterHeadlineEl) chapterHeadlineEl.textContent = step.headline || step.title;
+    if (chapterSubEl) chapterSubEl.textContent = step.desc;
+    if (chapterKbdEl) chapterKbdEl.textContent = step.shortcut;
+    chapterCardEl.classList.add('is-visible');
+  }
+
   function clearTourTimers() {
     for (const id of tourTimers) clearTimeout(id);
     tourTimers = [];
+    hideChapterCard();
   }
 
   function scheduleTour(fn, ms) {
@@ -1558,19 +1577,34 @@
     }
   }
 
-  function goToTourStep(idx, keepPlaying = tourPlaying) {
+  const CHAPTER_INTRO_MS = 1150;
+
+  function goToTourStep(idx, keepPlaying = tourPlaying, showIntro = true) {
     clearTourTimers();
     tourIndex = (idx + TOUR_STEPS.length) % TOUR_STEPS.length;
     tourPlaying = keepPlaying;
     updateTourUi();
     const step = TOUR_STEPS[tourIndex];
-    step.run();
-    animateTourProgress(step.duration);
+    const totalMs = step.duration + (showIntro ? CHAPTER_INTRO_MS : 0);
+    animateTourProgress(totalMs);
+
+    if (showIntro) {
+      closeCmdBar();
+      demoWindow?.classList.remove('sidebar-collapsed');
+      clearSpotlights();
+      showChapterCard(tourIndex, step);
+      scheduleTour(() => {
+        hideChapterCard();
+        step.run();
+      }, CHAPTER_INTRO_MS);
+    } else {
+      step.run();
+    }
 
     if (tourPlaying) {
       scheduleTour(() => {
-        goToTourStep(tourIndex + 1, true);
-      }, step.duration);
+        goToTourStep(tourIndex + 1, true, true);
+      }, totalMs);
     }
   }
 
