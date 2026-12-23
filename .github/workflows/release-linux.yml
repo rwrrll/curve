@@ -113,11 +113,15 @@ jobs:
             --clobber
 
       - name: Publish updated curve-bin to AUR
-        if: steps.pkgbuild.outputs.tag != '' && secrets.AUR_SSH_PRIVATE_KEY != ''
+        if: steps.pkgbuild.outputs.tag != ''
         env:
           AUR_SSH_PRIVATE_KEY: ${{ secrets.AUR_SSH_PRIVATE_KEY }}
           VERSION: ${{ steps.pkgbuild.outputs.version }}
         run: |
+          if [[ -z "${AUR_SSH_PRIVATE_KEY:-}" ]]; then
+            echo "AUR_SSH_PRIVATE_KEY not configured; skipping AUR publish."
+            exit 0
+          fi
           mkdir -p ~/.ssh
           chmod 700 ~/.ssh
           printf '%s\n' "$AUR_SSH_PRIVATE_KEY" > ~/.ssh/aur
