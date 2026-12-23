@@ -8,7 +8,7 @@
   <strong>A minimal Chromium browser with Spaces, vertical tabs, folders, and <code>⌘T</code> — built for Arc refugees.</strong>
 </p>
 
-Got locked out of Arc today and don't want an "AI browser" that can pull the plug on your tabs tomorrow? **Curve** keeps the parts of Arc that actually made it great, drops everything else, runs on standard Chromium (via Electron 35), and pulls your Spaces, folders, tabs, and even your cookies straight out of Arc's local disk files — even if Arc won't open anymore.
+Got locked out of Arc today and don't want an "AI browser" that can pull the plug on your tabs tomorrow? **Curve** keeps the parts of Arc that actually made it great, drops everything else, runs on standard Chromium (via Electron), and pulls your Spaces, folders, tabs, and even your cookies straight out of Arc's local disk files — even if Arc won't open anymore.
 
 No accounts. No cloud sync lock-in. No AI sidebars. Just your tabs on your machine.
 
@@ -59,7 +59,7 @@ curl -fsSL https://raw.githubusercontent.com/rwrrll/curve/main/scripts/install-l
 - **Floating `⌘T` / `⌘L` Command Bar** — transparent overlay above live webpages with instant fuzzy search across all tabs & spaces, smart URL detection (`localhost`, Tailscale/LAN IPs, `host:port`), and Google search fallback
 - **Lazy Tab Loading** — migrates hundreds of tabs without melting your RAM; tabs spin up Chromium `WebContentsView`s on demand with LRU sleeping (24 live views max)
 - **Arc Pinned-Tab Semantics** — closing a pinned tab (`⌘W`) unloads/resets it instead of deleting your pin; `⌘⇧W` or right-click removes it
-- **Tiny Codebase** — vanilla TypeScript + CSS + `esbuild` + Electron 35 (zero frontend framework bloat)
+- **Tiny Codebase** — vanilla TypeScript + CSS + `esbuild` + Electron (zero frontend framework bloat)
 
 ## Shortcuts
 
