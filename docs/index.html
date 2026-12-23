@@ -3,10 +3,10 @@
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-    <title>Curve — Arc's best parts. Zero lock-in.</title>
+    <title>Curve — A calmer, faster Chromium browser</title>
     <meta
       name="description"
-      content="A minimal Chromium browser with Spaces, vertical tabs, nested folders, and ⌘T — with one-click local Arc migration. No accounts. No AI sidebars. macOS & Linux."
+      content="A calmer, faster Chromium browser built around vertical tabs, Spaces, nested folders, and ⌘T / Ctrl+T — on macOS and Omarchy Linux. Zero accounts. Zero AI sidebars."
     />
     <link rel="canonical" href="https://curvebrowser.com/" />
 
@@ -19,21 +19,21 @@
     <meta property="og:type" content="website" />
     <meta property="og:url" content="https://curvebrowser.com/" />
     <meta property="og:site_name" content="Curve" />
-    <meta property="og:title" content="Curve — Arc's best parts. Zero lock-in." />
+    <meta property="og:title" content="Curve — A calmer, faster Chromium browser" />
     <meta
       property="og:description"
-      content="Minimal Chromium browser with Spaces, vertical tabs, folders, and ⌘T — plus 1-click local Arc migration. No accounts, no cloud lock-in, no AI sidebars."
+      content="Built around vertical tabs, Spaces, nested folders, and ⌘T / Ctrl+T — on macOS and Omarchy Linux. Zero accounts, zero cloud lock-in, zero AI sidebars."
     />
     <meta property="og:image" content="https://curvebrowser.com/social-preview.png" />
     <meta property="og:image:width" content="1280" />
     <meta property="og:image:height" content="640" />
-    <meta property="og:image:alt" content="Curve browser showing Spaces, vertical tabs, folders, and floating ⌘T command bar" />
+    <meta property="og:image:alt" content="Curve browser showing Spaces, vertical tabs, folders, and floating Command Bar" />
 
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Curve — Arc's best parts. Zero lock-in." />
+    <meta name="twitter:title" content="Curve — A calmer, faster Chromium browser" />
     <meta
       name="twitter:description"
-      content="Minimal Chromium browser with Spaces, vertical tabs, folders, and ⌘T — plus 1-click local Arc migration."
+      content="Vertical tabs, Spaces, nested folders, and ⌘T / Ctrl+T — on macOS and Omarchy Linux. Zero accounts, zero AI sidebars."
     />
     <meta name="twitter:image" content="https://curvebrowser.com/social-preview.png" />
 
@@ -55,14 +55,14 @@
         <a class="brand" href="#top" aria-label="Curve home">
           <img class="brand-icon" src="./icon-512.png" alt="" width="34" height="34" />
           <span class="brand-name">Curve</span>
-          <span class="version-pill js-version-badge">v0.1.6</span>
+          <span class="version-pill js-version-badge">v0.1.12</span>
         </a>
 
         <nav class="header-nav" aria-label="Primary">
-          <a href="#playground">Try it</a>
-          <a href="#migrate">Migrate from Arc</a>
+          <a href="#watch">Walkthrough</a>
           <a href="#features">Features</a>
           <a href="#linux">Linux</a>
+          <a href="#migrate">Import from Arc</a>
         </nav>
 
         <div class="header-actions">
@@ -94,25 +94,25 @@
     </header>
 
     <main id="top">
-      <!-- HERO -->
+      <!-- HERO + VIDEO CENTERPIECE -->
       <section class="hero">
         <div class="container hero-inner">
           <div class="hero-eyebrow">
             <span class="pulse-dot" aria-hidden="true"></span>
             <span>macOS &amp; Omarchy Linux</span>
             <span class="sep">·</span>
-            <span>Zero accounts, zero AI sidebars</span>
+            <span>Free &amp; open source · Zero accounts</span>
           </div>
 
           <h1 class="hero-title">
-            Arc’s best parts.<br />
-            <span class="hero-title-accent">Zero lock-in.</span>
+            A calmer, faster<br />
+            <span class="hero-title-accent">Chromium browser.</span>
           </h1>
 
           <p class="hero-subtitle">
-            A minimal Chromium browser with <strong>Spaces</strong>, vertical tabs, nested folders, and
-            <kbd>⌘T</kbd> / <kbd>Ctrl+T</kbd> — plus one-click migration straight out of your local Arc files.
-            Your tabs stay on your machine.
+            Built around <strong>vertical tabs</strong>, <strong>Spaces</strong>, nested folders, and
+            <kbd>⌘T</kbd> / <kbd>Ctrl+T</kbd> — with no accounts, no AI sidebars, and all your tabs
+            stored locally on your machine.
           </p>
 
           <div class="hero-cta-group">
@@ -127,7 +127,7 @@
               </svg>
               <span class="cta-label">
                 <strong>Download Curve for macOS</strong>
-                <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.12 · 127 MB</small>
+                <small class="js-dmg-meta">Apple Silicon · .dmg · v0.1.12 · 127 MB</small>
               </span>
               <span class="cta-arrow" aria-hidden="true">↓</span>
             </a>
@@ -154,337 +154,285 @@
           </div>
         </div>
 
-        <!-- PLAYABLE MINI CURVE BROWSER -->
-        <div class="container playground-wrap" id="playground">
-          <!-- Guided Walkthrough Step Rail -->
-          <div class="tour-shell" id="tour-shell">
-            <div class="tour-top-row">
-              <div class="tour-steps" id="tour-steps" role="tablist" aria-label="Interactive feature tour">
-                <button type="button" class="tour-step-pill is-active" data-tour-step="0" role="tab" aria-selected="true">
-                  <span class="tour-num">1</span> ⌘T Search
-                </button>
-                <button type="button" class="tour-step-pill" data-tour-step="1" role="tab" aria-selected="false">
-                  <span class="tour-num">2</span> Vertical Tabs
-                </button>
-                <button type="button" class="tour-step-pill" data-tour-step="2" role="tab" aria-selected="false">
-                  <span class="tour-num">3</span> Pin &amp; ⌘W
-                </button>
-                <button type="button" class="tour-step-pill" data-tour-step="3" role="tab" aria-selected="false">
-                  <span class="tour-num">4</span> Folders
-                </button>
-                <button type="button" class="tour-step-pill" data-tour-step="4" role="tab" aria-selected="false">
-                  <span class="tour-num">5</span> Spaces
-                </button>
-                <button type="button" class="tour-step-pill" data-tour-step="5" role="tab" aria-selected="false">
-                  <span class="tour-num">6</span> Cross-Space ⌘T
-                </button>
-                <button type="button" class="tour-step-pill" data-tour-step="6" role="tab" aria-selected="false">
-                  <span class="tour-num">7</span> Favorites
-                </button>
-                <button type="button" class="tour-step-pill" data-tour-step="7" role="tab" aria-selected="false">
-                  <span class="tour-num">8</span> ⌘S Focus
-                </button>
-              </div>
-
-              <div class="tour-controls">
-                <button type="button" class="tour-ctrl-btn" id="tour-prev-btn" title="Previous step" aria-label="Previous step">‹</button>
-                <button type="button" class="tour-play-btn is-playing" id="tour-play-btn" aria-pressed="true">
-                  <span class="tour-play-icon" id="tour-play-icon">⏸</span>
-                  <span id="tour-play-label">Auto-Tour</span>
-                </button>
-                <button type="button" class="tour-ctrl-btn" id="tour-next-btn" title="Next step" aria-label="Next step">›</button>
-              </div>
-            </div>
-
-            <div class="tour-caption-bar">
-              <div class="tour-caption-main">
-                <span class="live-badge" id="tour-step-badge">STEP 1 OF 8</span>
-                <strong class="tour-caption-title" id="tour-caption-title">Press ⌘T or Ctrl+T to search or open a new tab</strong>
-                <span class="tour-caption-desc" id="tour-caption-desc">The floating Command Bar opens right over your page — no permanent top address bar eating vertical space.</span>
-              </div>
-              <div class="tour-caption-right">
-                <span class="tour-shortcut-dual" id="tour-shortcut-dual">
-                  <kbd class="tour-shortcut-chip" id="tour-shortcut-chip">⌘T</kbd>
-                  <kbd class="tour-shortcut-chip tour-shortcut-linux" id="tour-shortcut-linux">Ctrl+T</kbd>
-                </span>
-                <button type="button" class="tour-freeplay-hint" id="trigger-cmdbar-pill" title="Click inside anytime to play freely">
-                  or click freely · <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd>
-                </button>
-              </div>
-              <div class="tour-progress-track" aria-hidden="true">
-                <div class="tour-progress-fill" id="tour-progress-fill"></div>
-              </div>
+        <!-- HERO WALKTHROUGH THEATER -->
+        <div class="container hero-stage-wrap" id="watch">
+          <div class="hero-media-bar">
+            <div class="media-mode-tabs" role="tablist" aria-label="Preview mode">
+              <button type="button" class="media-tab is-active" data-media-mode="video" role="tab" aria-selected="true">
+                ▶ Guided Walkthrough <span class="media-dur">1:46</span>
+              </button>
+              <button type="button" class="media-tab" data-media-mode="workspace" role="tab" aria-selected="false">
+                Workspace Screenshot
+              </button>
+              <button type="button" class="media-tab" data-media-mode="commandbar" role="tab" aria-selected="false">
+                Command Bar Screenshot
+              </button>
             </div>
           </div>
 
-          <div class="curve-window" id="curve-demo">
-            <!-- Sidebar Collapse Expand Handle (visible when sidebar collapsed via ⌘S) -->
-            <button
-              type="button"
-              id="demo-expand-btn"
-              class="demo-expand-btn"
-              title="Expand Sidebar (⌘S)"
-              aria-label="Expand Sidebar"
-            >
-              <span></span>
+          <figure class="hero-theater" id="hero-theater">
+            <video
+              id="hero-video"
+              src="./curve-demo.mp4"
+              poster="./curve-demo-poster.png"
+              controls
+              playsinline
+              preload="metadata"
+            ></video>
+
+            <button type="button" class="hero-play-overlay" id="hero-play-overlay" aria-label="Play walkthrough video">
+              <span class="hero-play-btn">
+                <svg width="24" height="24" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                  <path d="M8 5.14v14l11-7-11-7Z" />
+                </svg>
+              </span>
+              <span class="hero-play-text">
+                <strong>Watch the 8-chapter walkthrough</strong>
+                <small>Zoomed &amp; annotated · macOS + Linux shortcuts</small>
+              </span>
             </button>
 
-            <!-- Mini Curve Sidebar -->
-            <aside class="demo-sidebar" aria-label="Interactive Curve sidebar">
-              <div class="demo-window-chrome">
-                <div class="traffic-lights">
-                  <button type="button" class="tl red" id="tl-red" title="Boop"></button>
-                  <button type="button" class="tl yellow" id="tl-yellow" title="Minimize? Nah."></button>
-                  <button type="button" class="tl green" id="tl-green" title="Toggle focus mode"></button>
-                </div>
-                <div class="demo-nav-btns">
-                  <button type="button" class="demo-icon-btn" id="demo-collapse-btn" title="Collapse Sidebar (⌘S)">
-                    <svg width="14" height="14" viewBox="0 0 16 16" fill="none">
-                      <rect x="2" y="2.5" width="12" height="11" rx="2.5" stroke="currentColor" stroke-width="1.3" />
-                      <path d="M6 2.5v11" stroke="currentColor" stroke-width="1.3" />
-                    </svg>
-                  </button>
-                  <button type="button" class="demo-icon-btn" id="demo-back-btn" title="Back">‹</button>
-                  <button type="button" class="demo-icon-btn" id="demo-fwd-btn" title="Forward">›</button>
-                  <button type="button" class="demo-icon-btn" id="demo-reload-btn" title="Reload">↻</button>
-                </div>
-              </div>
+            <img
+              id="hero-shot-img"
+              src="./screenshot-workspace.png"
+              alt="Curve browser showing Spaces, vertical tabs, nested folders, and minimal chrome"
+              hidden
+            />
+            <button type="button" class="shot-zoom-badge" id="shot-zoom-btn" aria-label="Zoom screenshot" hidden>
+              Click to expand ⤢
+            </button>
+          </figure>
 
-              <!-- URL Pill -->
-              <button type="button" class="demo-url-pill" id="demo-url-pill" title="Open Command Bar (⌘T)">
-                <svg class="url-search-ico" width="12" height="12" viewBox="0 0 16 16" fill="none" aria-hidden="true">
-                  <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" />
-                  <path d="M10.5 10.5L13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                </svg>
-                <span id="demo-url-text">curvebrowser.com/welcome</span>
-                <kbd class="pill-kbd">⌘T</kbd>
-              </button>
-
-              <!-- Favorites Grid -->
-              <div class="demo-favorites" id="demo-favorites" aria-label="Favorites"></div>
-
-              <!-- Active Space Header -->
-              <div class="demo-space-header">
-                <span class="demo-space-dot" id="demo-space-dot"></span>
-                <span class="demo-space-title" id="demo-space-title">Work</span>
-                <button type="button" class="demo-mini-action" id="demo-add-folder-hint" title="Try Command Bar">⌘T</button>
-              </div>
-
-              <!-- Scrollable Pinned + Folders + Unpinned -->
-              <div class="demo-tabs-scroll">
-                <div class="demo-pinned-list" id="demo-pinned-list"></div>
-
-                <div class="demo-divider">
-                  <div class="demo-divider-line"></div>
-                  <div class="demo-divider-actions">
-                    <button type="button" class="demo-new-tab-btn" id="demo-new-tab-btn">+ New Tab</button>
-                    <button type="button" class="demo-clear-btn" id="demo-clear-btn">Clear</button>
-                  </div>
-                </div>
-
-                <div class="demo-unpinned-list" id="demo-unpinned-list"></div>
-              </div>
-
-              <!-- Bottom Space Switcher -->
-              <div class="demo-space-footer">
-                <div class="demo-space-pills" id="demo-space-pills"></div>
-                <button type="button" class="demo-icon-btn" id="demo-party-btn" title="Surprise me">✦</button>
-              </div>
-            </aside>
-
-            <!-- Viewport Stage -->
-            <div class="demo-viewport-shell">
-              <div class="demo-viewport" id="demo-viewport">
-                <!-- Dynamic miniature webpage stage rendered by app.js -->
-              </div>
-
-              <!-- Floating Command Bar Overlay -->
-              <div class="demo-cmdbar-backdrop" id="demo-cmdbar" hidden>
-                <div class="demo-cmdbar-panel" role="dialog" aria-label="Curve Command Bar">
-                  <div class="demo-cmdbar-input-row">
-                    <span class="cmd-mode-pill">New Tab</span>
-                    <svg class="cmd-search-ico" width="15" height="15" viewBox="0 0 16 16" fill="none">
-                      <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" />
-                      <path d="M10.5 10.5L13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
-                    </svg>
-                    <input
-                      type="text"
-                      id="demo-cmd-input"
-                      placeholder="Search tabs, spaces, URLs — or try 'party', 'arc', 'download'…"
-                      autocomplete="off"
-                      spellcheck="false"
-                    />
-                    <button type="button" class="cmd-esc-btn" id="demo-cmd-close">ESC</button>
-                  </div>
-                  <div class="demo-cmdbar-results" id="demo-cmd-results"></div>
-                  <div class="demo-cmdbar-footer">
-                    <span><kbd>↑</kbd><kbd>↓</kbd> Navigate</span>
-                    <span><kbd>↵</kbd> Open</span>
-                    <span><kbd>Esc</kbd> Close</span>
-                  </div>
-                </div>
-              </div>
-
-              <!-- Warm Paper Chapter Transition Card (visually distinct human guide between chapters) -->
-              <div class="demo-chapter-card" id="demo-chapter-card" aria-hidden="true">
-                <div class="demo-chapter-kicker" id="demo-chapter-kicker">01 / 08</div>
-                <h3 class="demo-chapter-headline" id="demo-chapter-headline">Press ⌘T or Ctrl+T to go anywhere.</h3>
-                <svg class="demo-chapter-swash" width="180" height="12" viewBox="0 0 180 12" aria-hidden="true">
-                  <path d="M4 8 Q60 2 118 7 T176 5" fill="none" stroke="#EA580C" stroke-width="3.5" stroke-linecap="round" />
-                </svg>
-                <p class="demo-chapter-sub" id="demo-chapter-sub">Search or open a new tab right over your page.</p>
-                <div class="demo-chapter-keys" id="demo-chapter-keys">
-                  <span class="demo-phys-wrap">
-                    <kbd class="demo-chapter-kbd" id="demo-chapter-kbd-mac">⌘T</kbd>
-                    <small>macOS</small>
-                  </span>
-                  <span class="demo-keys-slash" id="demo-chapter-slash">/</span>
-                  <span class="demo-phys-wrap" id="demo-chapter-linux-wrap">
-                    <kbd class="demo-chapter-kbd demo-chapter-kbd-linux" id="demo-chapter-kbd-linux">Ctrl+T</kbd>
-                    <small>Linux · Omarchy</small>
-                  </span>
-                </div>
-              </div>
-
-              <!-- Tactile Paper Keycap HUD (animated during Guided Tour) -->
-              <div class="demo-keycap-hud" id="demo-keycap-hud" aria-hidden="true">
-                <div class="demo-hud-label" id="demo-keycap-label">Command Bar</div>
-                <div class="demo-hud-keys">
-                  <span class="demo-hud-keycol">
-                    <kbd id="demo-keycap-keys">⌘T</kbd>
-                    <small>macOS</small>
-                  </span>
-                  <span class="demo-hud-slash" id="demo-keycap-slash">/</span>
-                  <span class="demo-hud-keycol" id="demo-keycap-linux-col">
-                    <kbd class="hud-kbd-linux" id="demo-keycap-linux">Ctrl+T</kbd>
-                    <small>Linux</small>
-                  </span>
-                </div>
-              </div>
-
-              <!-- In-browser Toast -->
-              <div class="demo-toast" id="demo-toast" aria-live="polite"></div>
-            </div>
+          <!-- Clickable Video Chapter Jump Pills -->
+          <div class="video-chapters" id="video-chapters" aria-label="Jump to video chapter">
+            <button type="button" class="vch-pill is-active" data-seek="3.83"><span class="vch-n">1</span> ⌘T / Ctrl+T</button>
+            <button type="button" class="vch-pill" data-seek="16.13"><span class="vch-n">2</span> Vertical Tabs</button>
+            <button type="button" class="vch-pill" data-seek="27.33"><span class="vch-n">3</span> Pinned Tabs</button>
+            <button type="button" class="vch-pill" data-seek="38.0"><span class="vch-n">4</span> Folders</button>
+            <button type="button" class="vch-pill" data-seek="48.7"><span class="vch-n">5</span> Spaces</button>
+            <button type="button" class="vch-pill" data-seek="62.4"><span class="vch-n">6</span> Cross-Space Jump</button>
+            <button type="button" class="vch-pill" data-seek="76.13"><span class="vch-n">7</span> Favorites</button>
+            <button type="button" class="vch-pill" data-seek="92.6"><span class="vch-n">8</span> Focus Mode</button>
           </div>
         </div>
       </section>
 
-      <!-- ARC MIGRATION ESCAPE POD -->
-      <section class="section migrate-section" id="migrate">
-        <div class="container">
-          <div class="section-head">
-            <span class="section-kicker">One-Click Arc Escape Pod</span>
-            <h2>Bring your entire Arc life in 1 second.</h2>
-            <p>
-              Even if Arc won’t open anymore, Curve reads your local disk files (read-only — never
-              touches Arc) and brings over every Space, folder, favorite, tab, and even your logged-in
-              cookies.
-            </p>
-          </div>
-
-          <div class="migrate-stage">
-            <div class="migrate-modes" role="tablist" aria-label="Migration mode">
-              <button type="button" class="mode-tab is-active" data-migrate-mode="everything" role="tab" aria-selected="true">
-                <strong>Migrate Everything</strong>
-                <span>Spaces, folders, tabs + Keychain cookies &amp; site storage</span>
-              </button>
-              <button type="button" class="mode-tab" data-migrate-mode="spaces" role="tab" aria-selected="false">
-                <strong>Spaces &amp; Tabs Only</strong>
-                <span>Skip Keychain — just import Spaces, folders, favorites &amp; tabs</span>
-              </button>
-            </div>
-
-            <div class="escape-pod-grid">
-              <!-- Source: Arc -->
-              <div class="pod-node pod-source">
-                <div class="pod-badge">Read-only source</div>
-                <div class="pod-title">~/Library/Application Support/Arc</div>
-                <ul class="pod-files">
-                  <li><code>StorableSidebar.json</code><span>Spaces, folders, tabs</span></li>
-                  <li class="js-session-row"><code>Arc Safe Storage</code><span>1 Keychain prompt</span></li>
-                  <li class="js-session-row"><code>Cookies + IndexedDB</code><span>Stay logged in</span></li>
-                  <li class="pod-excluded"><code>AI Sidebar / Cloud Account</code><span>Left behind</span></li>
-                </ul>
-              </div>
-
-              <!-- Animated Bezier Transfer Conduit -->
-              <div class="pod-conduit">
-                <svg class="conduit-svg" viewBox="0 0 220 120" fill="none" aria-hidden="true">
-                  <path
-                    class="conduit-track"
-                    d="M 10 88 C 85 88, 135 32, 210 32"
-                    stroke="currentColor"
-                    stroke-width="2"
-                    stroke-dasharray="5 5"
-                  />
-                  <path
-                    class="conduit-glow"
-                    id="conduit-beam"
-                    d="M 10 88 C 85 88, 135 32, 210 32"
-                    stroke="url(#beamGrad)"
-                    stroke-width="4"
-                    stroke-linecap="round"
-                  />
-                  <defs>
-                    <linearGradient id="beamGrad" x1="0%" y1="100%" x2="100%" y2="0%">
-                      <stop offset="0%" stop-color="#6cb9d9" stop-opacity="0.2" />
-                      <stop offset="50%" stop-color="#ffffff" stop-opacity="1" />
-                      <stop offset="100%" stop-color="#6cb9d9" stop-opacity="0.9" />
-                    </linearGradient>
-                  </defs>
-                </svg>
-                <button type="button" class="btn btn-primary run-migrate-btn" id="run-migrate-btn">
-                  <span class="run-migrate-icon">⚡</span>
-                  <span id="run-migrate-label">Simulate 1-Second Migration</span>
-                </button>
-              </div>
-
-              <!-- Destination: Curve -->
-              <div class="pod-node pod-dest">
-                <div class="pod-badge pod-badge-accent">Local &amp; yours forever</div>
-                <div class="pod-title-row">
-                  <img src="./icon-512.png" alt="" width="24" height="24" />
-                  <div class="pod-title">Curve · workspace.json</div>
-                </div>
-                <ul class="pod-checklist" id="migrate-checklist">
-                  <li data-step="0"><span class="chk">○</span><span>4 Spaces with theme colors</span></li>
-                  <li data-step="1"><span class="chk">○</span><span>12 nested Folders &amp; Favorites</span></li>
-                  <li data-step="2"><span class="chk">○</span><span>148 Tabs migrated (lazy-loaded)</span></li>
-                  <li data-step="3" class="js-session-step"><span class="chk">○</span><span>Cookies &amp; Local Storage decrypted locally</span></li>
-                  <li data-step="4"><span class="chk">○</span><span>0 accounts, 0 AI bloat imported</span></li>
-                </ul>
-              </div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- INTERACTIVE BENTO FEATURES -->
+      <!-- ONE-FEATURE-AT-A-TIME MINI INTERACTIVE CARDS -->
       <section class="section" id="features">
         <div class="container">
           <div class="section-head">
-            <span class="section-kicker">Crafted for Daily Drivers</span>
-            <h2>Fast, calm, and weirdly pleasant.</h2>
+            <span class="section-kicker">One Feature at a Time</span>
+            <h2>Everything you need, nothing in your way.</h2>
             <p>
-              Vanilla TypeScript, CSS, and Chromium (Electron). Zero frontend framework bloat,
-              zero telemetry, zero “upgrade to Pro to keep your bookmarks.”
+              Try each piece right here — vanilla TypeScript, CSS, and standard Chromium.
+              Zero telemetry, zero accounts, zero clutter.
             </p>
           </div>
 
-          <div class="bento-grid">
-            <!-- Bento 1: Interactive Lazy Tab Loading RAM Simulator -->
-            <article class="bento-card bento-wide">
-              <div class="bento-eyebrow">Memory Discipline</div>
-              <h3>Migrate 300 tabs without melting your RAM.</h3>
+          <div class="feature-deck">
+            <!-- Mini Card 1: Floating Command Bar -->
+            <article class="fcard">
+              <div class="fcard-head">
+                <div class="fcard-eyebrow">01 · Command Bar</div>
+                <span class="kbd-pair"><kbd>⌘T</kbd><kbd class="kbd-linux">Ctrl+T</kbd></span>
+              </div>
+              <h3>Go anywhere without a top address bar.</h3>
               <p>
-                Tabs spin up Chromium <code>WebContentsView</code>s only when clicked, with automatic
-                LRU sleeping capped at <strong>24 live views</strong>. Drag the slider:
+                Search open tabs across every Space, open local dev servers like <code>localhost:3000</code> or Tailscale IPs, or run a web search.
+              </p>
+
+              <div class="mini-toy mini-cmd-toy">
+                <div class="mini-cmd-input-row">
+                  <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <circle cx="7" cy="7" r="4.5" stroke="currentColor" stroke-width="1.5" />
+                    <path d="M10.5 10.5L13.5 13.5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" />
+                  </svg>
+                  <input
+                    type="text"
+                    id="mini-cmd-input"
+                    value="typescript"
+                    aria-label="Try Curve Command Bar"
+                    placeholder="Type a tab, localhost:3000, or query…"
+                    spellcheck="false"
+                  />
+                </div>
+                <div class="mini-cmd-results" id="mini-cmd-results"></div>
+                <div class="mini-cmd-chips">
+                  <button type="button" data-cmd-preset="typescript">typescript</button>
+                  <button type="button" data-cmd-preset="kyoto">kyoto</button>
+                  <button type="button" data-cmd-preset="localhost:3000">localhost:3000</button>
+                  <button type="button" data-cmd-preset="100.64.0.12:8080">Tailscale IP</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- Mini Card 2: Vertical Tabs & Collapsible Folders -->
+            <article class="fcard">
+              <div class="fcard-head">
+                <div class="fcard-eyebrow">02 · Vertical Tabs &amp; Folders</div>
+                <span class="fcard-pill">Readable titles</span>
+              </div>
+              <h3>Tabs that stay readable — plus nested folders.</h3>
+              <p>
+                Full titles stack down the left rail instead of shrinking to tiny favicons. Click a folder to fold or expand it, or add a new tab:
+              </p>
+
+              <div class="mini-toy mini-rail-toy">
+                <button type="button" class="mini-folder-row is-open" id="mini-folder-toggle" aria-expanded="true">
+                  <span class="mini-chev">▾</span>
+                  <span class="mini-folder-ico">📁</span>
+                  <strong>Docs</strong>
+                  <span class="mini-count">3</span>
+                </button>
+                <div class="mini-folder-children" id="mini-folder-children">
+                  <div class="mini-tab-row"><span class="m-badge" style="background:#3178c6">T</span><span>TypeScript Handbook</span></div>
+                  <div class="mini-tab-row"><span class="m-badge" style="background:#10b981">M</span><span>CSS Grid Layout — MDN</span></div>
+                  <div class="mini-tab-row"><span class="m-badge" style="background:#7c5cff">W</span><span>WebContentsView API</span></div>
+                </div>
+                <div class="mini-rail-divider">
+                  <button type="button" class="mini-add-tab-btn" id="mini-add-tab-btn">+ New Tab</button>
+                  <button type="button" class="mini-reset-btn" id="mini-reset-tabs-btn" hidden>Reset</button>
+                </div>
+                <div class="mini-unpinned-stack" id="mini-unpinned-stack">
+                  <div class="mini-tab-row is-active"><span class="m-badge" style="background:#ff6600">Y</span><span>Hacker News</span><span class="m-dot"></span></div>
+                  <div class="mini-tab-row"><span class="m-badge" style="background:#635bff">S</span><span>Stripe API Reference</span><span class="m-dot"></span></div>
+                </div>
+              </div>
+            </article>
+
+            <!-- Mini Card 3: Pinned Tabs Survive Cmd+W / Ctrl+W -->
+            <article class="fcard">
+              <div class="fcard-head">
+                <div class="fcard-eyebrow">03 · Pinned Tabs</div>
+                <span class="kbd-pair"><kbd>⌘W</kbd><kbd class="kbd-linux">Ctrl+W</kbd></span>
+              </div>
+              <h3>Pins survive closing.</h3>
+              <p>
+                Pressing <kbd>⌘W</kbd> or <kbd>Ctrl+W</kbd> on a pinned tab frees its memory and resets its URL instead of deleting your pin. Try closing this one:
+              </p>
+
+              <div class="mini-toy pin-toy" id="pin-toy">
+                <div class="pin-toy-row" id="pin-toy-row">
+                  <span class="pin-toy-badge">G</span>
+                  <div class="pin-toy-meta">
+                    <strong id="pin-toy-title">PR #412 · Curve UI Polish</strong>
+                    <small id="pin-toy-url">github.com/rwrrll/curve/pull/412</small>
+                  </div>
+                  <span class="pin-state-dot" id="pin-state-dot" title="Live tab"></span>
+                  <button type="button" class="pin-close-btn" id="pin-close-btn" title="Simulate ⌘W / Ctrl+W">
+                    <kbd>⌘W</kbd> / <kbd>Ctrl+W</kbd>
+                  </button>
+                </div>
+                <div class="pin-toy-caption" id="pin-toy-caption">
+                  Live tab · Click to unload from RAM without losing the pin
+                </div>
+              </div>
+            </article>
+
+            <!-- Mini Card 4: Spaces with Ambient Tints -->
+            <article class="fcard fcard-space-reactive" id="mini-space-card">
+              <div class="fcard-head">
+                <div class="fcard-eyebrow">04 · Spaces</div>
+                <span class="kbd-pair"><kbd>⌘⌥←→</kbd><kbd class="kbd-linux">Ctrl+Alt+←→</kbd></span>
+              </div>
+              <h3>Separate work, personal, and side projects.</h3>
+              <p>
+                Each Space keeps its own pinned tabs, folders, and subtle color tint. Click a Space to feel the page shift:
+              </p>
+
+              <div class="mini-toy mini-spaces-toy">
+                <div class="mini-space-tabs" role="tablist" aria-label="Switch Space demo">
+                  <button type="button" class="mini-space-btn is-active" data-mini-space="work" role="tab" aria-selected="true">
+                    <i class="sdot" style="background:#6cb9d9"></i> Work
+                  </button>
+                  <button type="button" class="mini-space-btn" data-mini-space="personal" role="tab" aria-selected="false">
+                    <i class="sdot" style="background:#e09a5c"></i> Personal
+                  </button>
+                  <button type="button" class="mini-space-btn" data-mini-space="lab" role="tab" aria-selected="false">
+                    <i class="sdot" style="background:#9e88f0"></i> Lab
+                  </button>
+                </div>
+                <div class="mini-space-body" id="mini-space-body"></div>
+              </div>
+            </article>
+
+            <!-- Mini Card 5: Global Favorites -->
+            <article class="fcard">
+              <div class="fcard-head">
+                <div class="fcard-eyebrow">05 · Global Favorites</div>
+                <span class="kbd-pair"><kbd>⌘1–6</kbd><kbd class="kbd-linux">Ctrl+1–6</kbd></span>
+              </div>
+              <h3>Daily tools stay pinned across every Space.</h3>
+              <p>
+                Your top 3×2 icon grid never disappears when you switch contexts. Swap Spaces below and watch the Favorites stay anchored:
+              </p>
+
+              <div class="mini-toy mini-favs-toy">
+                <div class="mini-fav-grid" id="mini-fav-grid">
+                  <button type="button" class="mini-fav-tile is-active" data-fav-name="GitHub"><span style="background:#3b82f6">G</span></button>
+                  <button type="button" class="mini-fav-tile" data-fav-name="Linear"><span style="background:#8b5cf6">L</span></button>
+                  <button type="button" class="mini-fav-tile" data-fav-name="MDN Docs"><span style="background:#10b981">M</span></button>
+                  <button type="button" class="mini-fav-tile" data-fav-name="Calendar"><span style="background:#06b6d4">C</span></button>
+                  <button type="button" class="mini-fav-tile" data-fav-name="Mail"><span style="background:#ef4444">E</span></button>
+                  <button type="button" class="mini-fav-tile" data-fav-name="Team Chat"><span style="background:#6366f1">S</span></button>
+                </div>
+                <div class="mini-fav-under" id="mini-fav-under">
+                  <span class="mini-fav-space-label" id="mini-fav-space-label">
+                    <i class="sdot" style="background:#6cb9d9"></i> Showing inside <strong>Work</strong>
+                  </span>
+                  <button type="button" class="mini-fav-cycle-btn" id="mini-fav-cycle-btn">Switch Space →</button>
+                </div>
+              </div>
+            </article>
+
+            <!-- Mini Card 6: Focus Mode 8px Chrome -->
+            <article class="fcard">
+              <div class="fcard-head">
+                <div class="fcard-eyebrow">06 · Focus Mode</div>
+                <span class="kbd-pair"><kbd>⌘S</kbd><kbd class="kbd-linux">Ctrl+S</kbd></span>
+              </div>
+              <h3>Hide the entire sidebar in one keystroke.</h3>
+              <p>
+                Glide the sidebar away whenever you want to read or write without distraction — leaving a clean 8px Space-tinted border.
+              </p>
+
+              <div class="mini-toy mini-focus-toy">
+                <div class="mini-browser-frame" id="mini-focus-frame">
+                  <div class="mbf-sidebar">
+                    <div class="mbf-dots"><i></i><i></i><i></i></div>
+                    <div class="mbf-bar"></div>
+                    <div class="mbf-bar short"></div>
+                    <div class="mbf-bar"></div>
+                    <div class="mbf-bar med"></div>
+                  </div>
+                  <div class="mbf-page">
+                    <div class="mbf-page-tag">ARTICLE VIEW</div>
+                    <div class="mbf-page-h"></div>
+                    <div class="mbf-page-l"></div>
+                    <div class="mbf-page-l w80"></div>
+                    <div class="mbf-page-l w60"></div>
+                  </div>
+                </div>
+                <button type="button" class="mini-focus-btn" id="mini-focus-btn">
+                  Toggle Focus Mode (<kbd>⌘S</kbd> / <kbd>Ctrl+S</kbd>)
+                </button>
+              </div>
+            </article>
+
+            <!-- Mini Card 7: Lazy-Loaded Memory Discipline (Wide) -->
+            <article class="fcard fcard-wide">
+              <div class="fcard-head">
+                <div class="fcard-eyebrow">07 · Memory Discipline</div>
+                <span class="ram-saved-pill" id="ram-saved-pill">~4.9 GB saved</span>
+              </div>
+              <h3>Keep 300 tabs without melting your RAM.</h3>
+              <p>
+                Tabs spin up Chromium views only when clicked, with automatic LRU sleeping capped at <strong>24 live views</strong>. Drag the slider:
               </p>
 
               <div class="ram-widget">
                 <div class="ram-slider-row">
-                  <label for="tab-count-slider">Migrated tabs: <strong id="ram-tab-count">180</strong></label>
-                  <span class="ram-saved-pill" id="ram-saved-pill">~4.9 GB saved</span>
+                  <label for="tab-count-slider">Open &amp; saved tabs: <strong id="ram-tab-count">180</strong></label>
                 </div>
                 <input
                   type="range"
@@ -497,7 +445,7 @@
                 <div class="ram-bars">
                   <div class="ram-bar-group">
                     <div class="ram-bar-label">
-                      <span>Curve (LRU cap)</span>
+                      <span>Curve (24-view LRU cap)</span>
                       <strong id="ram-curve-stat">24 live · 156 sleeping</strong>
                     </div>
                     <div class="ram-track">
@@ -517,54 +465,17 @@
               </div>
             </article>
 
-            <!-- Bento 2: Interactive Arc Pinned-Tab Semantics -->
-            <article class="bento-card">
-              <div class="bento-eyebrow">Arc Muscle Memory</div>
-              <h3>Pinned tabs don’t vanish on ⌘W.</h3>
-              <p>
-                Pressing <kbd>⌘W</kbd> on a pinned tab unloads and resets it to its home URL instead of
-                deleting your pin. Try closing this one:
-              </p>
-
-              <div class="pin-toy" id="pin-toy">
-                <div class="pin-toy-row" id="pin-toy-row">
-                  <span class="pin-toy-badge">G</span>
-                  <div class="pin-toy-meta">
-                    <strong id="pin-toy-title">PR #412 · Curve UI Polish</strong>
-                    <small id="pin-toy-url">github.com/rwrrll/curve/pull/412</small>
-                  </div>
-                  <span class="pin-state-dot" id="pin-state-dot" title="Live tab"></span>
-                  <button type="button" class="pin-close-btn" id="pin-close-btn" title="Simulate ⌘W">
-                    <kbd>⌘W</kbd>
-                  </button>
-                </div>
-                <div class="pin-toy-caption" id="pin-toy-caption">
-                  Live tab · Click ⌘W to unload &amp; reset
-                </div>
+            <!-- Mini Card 8: Local-First JSON + Shortcuts (Wide) -->
+            <article class="fcard fcard-wide">
+              <div class="fcard-head">
+                <div class="fcard-eyebrow">08 · Keyboard First &amp; Local-First</div>
+                <span class="fcard-pill">macOS &amp; Omarchy Linux</span>
               </div>
-            </article>
-
-            <!-- Bento 3: Minimal 8px Chrome -->
-            <article class="bento-card">
-              <div class="bento-eyebrow">Full Focus</div>
-              <h3>8px minimal chrome on all four sides.</h3>
-              <p>
-                Hit <kbd>⌘S</kbd> / <kbd>Ctrl+S</kbd> and the entire sidebar glides away, leaving your
-                webpage floating in a clean 8px Space-tinted bezel.
-              </p>
-              <button type="button" class="btn btn-ghost btn-sm" id="bento-toggle-sidebar-btn">
-                Try collapsing the demo sidebar above ↑
-              </button>
-            </article>
-
-            <!-- Bento 4: Keyboard-First Shortcuts -->
-            <article class="bento-card bento-wide">
-              <div class="bento-eyebrow">Keyboard First · macOS &amp; Omarchy Linux</div>
-              <h3>Every Arc shortcut you already have in your fingers.</h3>
+              <h3>Fast keyboard muscle memory, and a single readable <code>workspace.json</code>.</h3>
               <div class="shortcut-grid">
                 <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘T</kbd><kbd class="kbd-linux">Ctrl+T</kbd></span><span>Command Bar / Switch Tab</span></div>
                 <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘L</kbd><kbd class="kbd-linux">Ctrl+L</kbd></span><span>Edit Current URL</span></div>
-                <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘S</kbd><kbd class="kbd-linux">Ctrl+S</kbd></span><span>Toggle Sidebar</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘S</kbd><kbd class="kbd-linux">Ctrl+S</kbd></span><span>Toggle Focus Sidebar</span></div>
                 <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘W</kbd><kbd class="kbd-linux">Ctrl+W</kbd></span><span>Close / Unload Pinned</span></div>
                 <div class="shortcut-item"><span class="kbd-pair"><kbd>⇧⌘C</kbd><kbd class="kbd-linux">Ctrl+Shift+C</kbd></span><span>Copy Current URL</span></div>
                 <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘1–6</kbd><kbd class="kbd-linux">Ctrl+1–6</kbd></span><span>Jump to Favorite 1–6</span></div>
@@ -572,101 +483,7 @@
                 <div class="shortcut-item"><span class="kbd-pair"><kbd>⇧⌘W</kbd><kbd class="kbd-linux">Ctrl+Shift+W</kbd></span><span>Remove Pinned Tab</span></div>
               </div>
             </article>
-
-            <!-- Bento 5: Own Your Data -->
-            <article class="bento-card">
-              <div class="bento-eyebrow">Local-First JSON</div>
-              <h3>You actually own your browser state.</h3>
-              <p>
-                Every Space, folder, favorite, and tab lives in a single readable
-                <code>workspace.json</code>. Back it up, sync it with Syncthing, or drop it straight onto
-                Linux.
-              </p>
-              <pre class="mini-json"><code>{
-  "spaces": ["Work", "Personal"],
-  "cloudLockIn": false,
-  "aiSidebars": 0
-}</code></pre>
-            </article>
-
-            <!-- Bento 6: Tiny Codebase & Smart URL Routing -->
-            <article class="bento-card bento-wide">
-              <div class="bento-eyebrow">Smart Navigation &amp; Zero Bloat</div>
-              <h3>Built for developers — handles localhost, Tailscale &amp; host:port natively.</h3>
-              <p>
-                No React, no framework megabytes, no mystery background daemons — just vanilla TypeScript,
-                CSS, <code>esbuild</code>, and Electron. Type anything into the smart URL resolver:
-              </p>
-              <div class="url-tester">
-                <div class="url-tester-input-wrap">
-                  <input
-                    type="text"
-                    id="url-tester-input"
-                    value="100.64.0.12:8080/dashboard"
-                    aria-label="Test Curve smart URL resolver"
-                    spellcheck="false"
-                  />
-                  <span class="url-tester-badge" id="url-tester-badge">Direct URL</span>
-                </div>
-                <div class="url-tester-presets">
-                  <button type="button" data-url-preset="localhost:3000">localhost:3000</button>
-                  <button type="button" data-url-preset="100.64.0.12:8080/dashboard">Tailscale IP</button>
-                  <button type="button" data-url-preset="curvebrowser.com">curvebrowser.com</button>
-                  <button type="button" data-url-preset="best ramen near me">Search query</button>
-                </div>
-                <div class="url-tester-out" id="url-tester-out">
-                  → <code>http://100.64.0.12:8080/dashboard</code>
-                </div>
-              </div>
-            </article>
           </div>
-        </div>
-      </section>
-
-      <!-- REAL APP VIDEO & SCREENSHOTS GALLERY -->
-      <section class="section screenshots-section" id="screenshots">
-        <div class="container">
-          <div class="section-head">
-            <span class="section-kicker">Real Pixels</span>
-            <h2>The actual app, up close.</h2>
-            <p>A 54-second zoomed &amp; annotated walkthrough of Curve with macOS and Linux shortcuts — or inspect full-resolution screenshots.</p>
-          </div>
-
-          <div class="shot-switcher" role="tablist">
-            <button type="button" class="shot-tab is-active" data-shot="video" role="tab" aria-selected="true">
-              ▶ 54s Walkthrough Video
-            </button>
-            <button type="button" class="shot-tab" data-shot="workspace" role="tab" aria-selected="false">
-              Spaces, Folders &amp; Vertical Tabs
-            </button>
-            <button type="button" class="shot-tab" data-shot="commandbar" role="tab" aria-selected="false">
-              Floating ⌘T / Ctrl+T Bar
-            </button>
-          </div>
-
-          <figure class="shot-frame is-video" id="shot-frame">
-            <video
-              id="shot-video"
-              src="./curve-demo.mp4"
-              poster="./curve-demo-poster.png"
-              controls
-              autoplay
-              muted
-              loop
-              playsinline
-              preload="metadata"
-            ></video>
-            <img
-              id="shot-img"
-              src="./screenshot-workspace.png"
-              alt="Curve browser showing Spaces, vertical tabs, nested folders, and minimal chrome"
-              loading="lazy"
-              hidden
-            />
-            <button type="button" class="shot-zoom-badge" id="shot-zoom-btn" aria-label="Zoom screenshot" hidden>
-              Click to expand ⤢
-            </button>
-          </figure>
         </div>
       </section>
 
@@ -676,11 +493,11 @@
           <div class="linux-card">
             <div class="linux-copy">
               <span class="section-kicker">Linux &amp; Omarchy</span>
-              <h2>One-line install on Linux.</h2>
+              <h2>First-class on Linux, one line to install.</h2>
               <p>
-                On <strong>Omarchy / Arch</strong>, installs a pacman-managed package ready for <code>Super+Space</code>.
-                On any other distro (or with <code>--user</code>), installs to <code>~/.local</code> with no <code>sudo</code>.
-                Bring your macOS Spaces over by copying <code>workspace.json</code> to <code>~/.config/curve/workspace.json</code>.
+                On <strong>Omarchy / Arch</strong>, installs a pacman-managed package ready for <code>Super+Space</code> with automatic Wayland &amp; keyring integration.
+                On any other distro (or with <code>--user</code>), installs cleanly to <code>~/.local</code> without <code>sudo</code>.
+                Sync Spaces between machines by copying <code>workspace.json</code>.
               </p>
             </div>
 
@@ -696,13 +513,86 @@
         </div>
       </section>
 
+      <!-- OPTIONAL ARC IMPORTER -->
+      <section class="section migrate-section" id="migrate">
+        <div class="container">
+          <div class="section-head">
+            <span class="section-kicker">Coming from Arc?</span>
+            <h2>Bring your entire setup in 1 second.</h2>
+            <p>
+              Curve reads Arc’s local files read-only (never touches Arc) and imports every Space,
+              folder, favorite, tab, and optionally your logged-in cookies.
+            </p>
+          </div>
+
+          <div class="migrate-stage">
+            <div class="migrate-modes" role="tablist" aria-label="Migration mode">
+              <button type="button" class="mode-tab is-active" data-migrate-mode="everything" role="tab" aria-selected="true">
+                <strong>Import Everything</strong>
+                <span>Spaces, folders, tabs + Keychain cookies &amp; site storage</span>
+              </button>
+              <button type="button" class="mode-tab" data-migrate-mode="spaces" role="tab" aria-selected="false">
+                <strong>Spaces &amp; Tabs Only</strong>
+                <span>Skip Keychain — just import Spaces, folders, favorites &amp; tabs</span>
+              </button>
+            </div>
+
+            <div class="escape-pod-grid">
+              <div class="pod-node pod-source">
+                <div class="pod-badge">Read-only source</div>
+                <div class="pod-title">~/Library/Application Support/Arc</div>
+                <ul class="pod-files">
+                  <li><code>StorableSidebar.json</code><span>Spaces, folders, tabs</span></li>
+                  <li class="js-session-row"><code>Arc Safe Storage</code><span>1 Keychain prompt</span></li>
+                  <li class="js-session-row"><code>Cookies + IndexedDB</code><span>Stay logged in</span></li>
+                  <li class="pod-excluded"><code>AI Sidebar / Cloud Account</code><span>Left behind</span></li>
+                </ul>
+              </div>
+
+              <div class="pod-conduit">
+                <svg class="conduit-svg" viewBox="0 0 220 120" fill="none" aria-hidden="true">
+                  <path class="conduit-track" d="M 10 88 C 85 88, 135 32, 210 32" stroke="currentColor" stroke-width="2" stroke-dasharray="5 5" />
+                  <path class="conduit-glow" id="conduit-beam" d="M 10 88 C 85 88, 135 32, 210 32" stroke="url(#beamGrad)" stroke-width="4" stroke-linecap="round" />
+                  <defs>
+                    <linearGradient id="beamGrad" x1="0%" y1="100%" x2="100%" y2="0%">
+                      <stop offset="0%" stop-color="#6cb9d9" stop-opacity="0.2" />
+                      <stop offset="50%" stop-color="#ffffff" stop-opacity="1" />
+                      <stop offset="100%" stop-color="#6cb9d9" stop-opacity="0.9" />
+                    </linearGradient>
+                  </defs>
+                </svg>
+                <button type="button" class="btn btn-primary run-migrate-btn" id="run-migrate-btn">
+                  <span class="run-migrate-icon">⚡</span>
+                  <span id="run-migrate-label">Simulate 1-Second Import</span>
+                </button>
+              </div>
+
+              <div class="pod-node pod-dest">
+                <div class="pod-badge pod-badge-accent">Local &amp; yours forever</div>
+                <div class="pod-title-row">
+                  <img src="./icon-512.png" alt="" width="24" height="24" />
+                  <div class="pod-title">Curve · workspace.json</div>
+                </div>
+                <ul class="pod-checklist" id="migrate-checklist">
+                  <li data-step="0"><span class="chk">○</span><span>4 Spaces with theme colors</span></li>
+                  <li data-step="1"><span class="chk">○</span><span>12 nested Folders &amp; Favorites</span></li>
+                  <li data-step="2"><span class="chk">○</span><span>148 Tabs imported (lazy-loaded)</span></li>
+                  <li data-step="3" class="js-session-step"><span class="chk">○</span><span>Cookies &amp; Local Storage decrypted locally</span></li>
+                  <li data-step="4"><span class="chk">○</span><span>0 accounts, 0 AI bloat imported</span></li>
+                </ul>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
       <!-- FINAL CTA -->
       <section class="section final-cta-section">
         <div class="container">
           <div class="final-cta-card">
-            <img class="final-icon" src="./icon-512.png" alt="Curve icon" width="88" height="88" />
+            <img class="final-icon" src="./icon-512.png" alt="Curve icon" width="84" height="84" />
             <h2>Take your tabs back.</h2>
-            <p>Free, MIT-licensed, Apple-notarized, and ready in 30 seconds.</p>
+            <p>Free, MIT-licensed, and ready in seconds on macOS and Linux.</p>
             <div class="final-cta-actions">
               <a
                 class="btn btn-xl btn-primary btn-magnetic js-dmg-link"
@@ -715,7 +605,7 @@
                 </svg>
                 <span class="cta-label">
                   <strong>Download Curve for macOS</strong>
-                  <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.12 · 127 MB</small>
+                  <small class="js-dmg-meta">Apple Silicon · .dmg · v0.1.12 · 127 MB</small>
                 </span>
                 <span class="cta-arrow" aria-hidden="true">↓</span>
               </a>
@@ -727,6 +617,8 @@
               >
                 .zip archive
               </a>
+              <span class="sep">·</span>
+              <a href="#linux">Linux &amp; Omarchy</a>
               <span class="sep">·</span>
               <a
                 class="js-release-notes-link"
@@ -769,7 +661,7 @@
       <img id="lightbox-img" alt="" />
     </div>
 
-    <!-- Global Toast (Download confirmation / Copy feedback) -->
+    <!-- Global Toast -->
     <div class="global-toast" id="global-toast" role="status" aria-live="polite"></div>
   </body>
 </html>

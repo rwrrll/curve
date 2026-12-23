@@ -5,15 +5,15 @@
 <h1 align="center">Curve</h1>
 
 <p align="center">
-  <strong>A minimal Chromium browser with Spaces, vertical tabs, folders, and <code>⌘T</code> — built for Arc refugees.</strong>
+  <strong>A calmer, faster Chromium browser built around vertical tabs, Spaces, nested folders, and <code>⌘T</code> / <code>Ctrl+T</code>.</strong>
 </p>
 
-Got locked out of Arc today and don't want an "AI browser" that can pull the plug on your tabs tomorrow? **Curve** keeps the parts of Arc that actually made it great, drops everything else, runs on standard Chromium (via Electron), and pulls your Spaces, folders, tabs, and even your cookies straight out of Arc's local disk files — even if Arc won't open anymore.
+**Curve** runs on standard Chromium (via Electron) on macOS and Linux / Omarchy, keeps all your tabs in a single local `workspace.json`, and includes optional one-click local Arc import (Spaces, folders, favorites, tabs, and cookies).
 
-No accounts. No cloud sync lock-in. No AI sidebars. Just your tabs on your machine.
+No accounts. No cloud lock-in. No AI sidebars. Just your tabs on your machine.
 
 <p align="center">
-  <a href="https://curvebrowser.com/#playground"><strong>Try the interactive 8-step demo at curvebrowser.com</strong></a> · <a href="https://curvebrowser.com/curve-demo.mp4"><strong>Watch the 54s walkthrough video</strong></a>
+  <a href="https://curvebrowser.com/#watch"><strong>Watch the guided walkthrough at curvebrowser.com</strong></a> · <a href="https://curvebrowser.com/curve-demo.mp4"><strong>Direct video (MP4)</strong></a>
 </p>
 
 <p align="center">
