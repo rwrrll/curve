@@ -60,6 +60,7 @@ body {
 a { color: inherit; text-decoration: none; }
 button, input { font-family: inherit; color: inherit; }
 img, video { display: block; max-width: 100%; }
+[hidden] { display: none !important; }
 
 kbd {
   display: inline-flex;
