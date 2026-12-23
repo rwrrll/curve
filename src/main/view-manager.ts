@@ -394,6 +394,18 @@ export class ViewManager {
       }
     });
 
+    wc.on('devtools-opened', () => {
+      if (!wc.isDestroyed()) {
+        view.setBorderRadius(0);
+      }
+    });
+
+    wc.on('devtools-closed', () => {
+      if (!wc.isDestroyed()) {
+        view.setBorderRadius(VIEW_BORDER_RADIUS);
+      }
+    });
+
     wc.setWindowOpenHandler(({ url, disposition }) => {
       if (url) {
         this.callbacks.onOpenNewTab(url, disposition !== 'background-tab');
