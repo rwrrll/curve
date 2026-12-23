@@ -285,6 +285,38 @@ describe('deleteItem and Arc closeTab semantics', () => {
     assert.equal(closeSolo.state.activeTabId, null);
     assert.equal(closeSolo.state.spaces[0]?.activeTabId, undefined);
   });
+
+  it('does not jump to pinned tabs when closing the last unpinned tab or unloading pinned tabs', () => {
+    let s = createDefaultWorkspace();
+    const spaceId = s.activeSpaceId;
+
+    s = createTab(s, { id: 'p1', url: 'https://p1.example', pinned: true }).state;
+    s = createTab(s, { id: 'p2', url: 'https://p2.example', pinned: true }).state;
+    s = createTab(s, { id: 'u1', url: 'https://u1.example' }).state;
+
+    // Closing the last ephemeral tab clears activeTabId rather than jumping to p2
+    const afterCloseLastUnpinned = closeTab(s, 'u1');
+    assert.equal(afterCloseLastUnpinned.deleted, true);
+    assert.equal(afterCloseLastUnpinned.state.activeTabId, null);
+    assert.equal(afterCloseLastUnpinned.state.spaces[0]?.activeTabId, undefined);
+
+    // Explicitly activating p2 and closing it clears activeTabId rather than looping to p1
+    const withP2Active = activateTab(afterCloseLastUnpinned.state, 'p2');
+    const afterCloseP2 = closeTab(withP2Active, 'p2');
+    assert.equal(afterCloseP2.deleted, false);
+    assert.equal(afterCloseP2.state.activeTabId, null);
+    assert.equal(afterCloseP2.state.spaces[0]?.activeTabId, undefined);
+
+    // Clearing unpinned tabs also clears activeTabId rather than jumping to a pinned tab
+    const withNewUnpinned = createTab(afterCloseP2.state, {
+      id: 'u2',
+      spaceId,
+      url: 'https://u2.example',
+    }).state;
+    const afterClear = clearUnpinnedTabs(withNewUnpinned, spaceId);
+    assert.equal(afterClear.state.activeTabId, null);
+    assert.equal(afterClear.state.spaces[0]?.activeTabId, undefined);
+  });
 });
 
 describe('moveItem, drag-drop index adjustment, and cycle prevention', () => {
@@ -387,8 +419,9 @@ describe('moveItem, drag-drop index adjustment, and cycle prevention', () => {
     const cleared = clearUnpinnedTabs(dup.state, workId);
     assert.equal(cleared.deletedTabIds.length, 2);
     assert.equal(cleared.state.spaces.find((sp) => sp.id === workId)?.unpinnedIds.length, 0);
-    // Pinned tab in Work survives and becomes fallback active tab
-    assert.equal(cleared.state.activeTabId, 't-u');
+    // Pinned tab in Work survives, and clearing unpinned tabs does not jump into it
+    assert.ok(cleared.state.items['t-u']);
+    assert.equal(cleared.state.activeTabId, null);
   });
 });
 

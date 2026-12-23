@@ -354,15 +354,15 @@ function pickAdjacentId(list: readonly string[], excludedSet: ReadonlySet<string
   return null;
 }
 
-function pickReplacementTabInSpace(
+function pickReplacementUnpinnedTabInSpace(
   items: Record<string, SidebarItem>,
   space: Space,
   excludedSet: ReadonlySet<string>,
   anchorTabId?: string,
 ): string | null {
-  const tabIds = collectSpaceTabIds(items, space);
-  const anchorIndex = anchorTabId ? tabIds.indexOf(anchorTabId) : 0;
-  return pickAdjacentId(tabIds, excludedSet, anchorIndex >= 0 ? anchorIndex : 0);
+  const unpinnedTabIds = space.unpinnedIds.filter((id) => items[id]?.type === 'tab');
+  const anchorIndex = anchorTabId ? unpinnedTabIds.indexOf(anchorTabId) : 0;
+  return pickAdjacentId(unpinnedTabIds, excludedSet, anchorIndex >= 0 ? anchorIndex : 0);
 }
 
 function withSpaceActiveTab(space: Space, activeTabId: string | undefined): Space {
@@ -626,14 +626,10 @@ export function deleteItem(
     let replacementActive = space.activeTabId;
     if (activeWasDeleted) {
       if (loc?.spaceId === space.id && loc.section === 'unpinned') {
-        const nextUnpinnedChoice = pickAdjacentId(space.unpinnedIds, deletedIdSet, loc.index);
-        replacementActive =
-          nextUnpinnedChoice ??
-          pickReplacementTabInSpace(state.items, space, deletedIdSet, space.activeTabId) ??
-          undefined;
+        replacementActive = pickAdjacentId(space.unpinnedIds, deletedIdSet, loc.index) ?? undefined;
       } else {
         replacementActive =
-          pickReplacementTabInSpace(state.items, space, deletedIdSet, space.activeTabId) ??
+          pickReplacementUnpinnedTabInSpace(state.items, space, deletedIdSet, space.activeTabId) ??
           undefined;
       }
     }
@@ -660,7 +656,8 @@ export function deleteItem(
         if (activeSpace?.activeTabId && nextItems[activeSpace.activeTabId]?.type === 'tab') {
           nextActiveTabId = activeSpace.activeTabId;
         } else if (activeSpace) {
-          nextActiveTabId = collectSpaceTabIds(nextItems, activeSpace)[0] ?? null;
+          nextActiveTabId =
+            pickReplacementUnpinnedTabInSpace(nextItems, activeSpace, deletedIdSet) ?? null;
         } else {
           nextActiveTabId = null;
         }
@@ -669,16 +666,12 @@ export function deleteItem(
       const sourceSpace = nextSpaces.find((s) => s.id === loc.spaceId);
       const activeSpace = nextSpaces.find((s) => s.id === state.activeSpaceId);
       if (loc.spaceId === state.activeSpaceId && sourceSpace) {
-        nextActiveTabId =
-          sourceSpace.activeTabId ??
-          pickReplacementTabInSpace(
-            state.items,
-            state.spaces.find((s) => s.id === loc.spaceId) ?? sourceSpace,
-            deletedIdSet,
-            state.activeTabId ?? undefined,
-          );
+        nextActiveTabId = sourceSpace.activeTabId ?? null;
       } else if (activeSpace) {
-        nextActiveTabId = activeSpace.activeTabId ?? collectSpaceTabIds(nextItems, activeSpace)[0] ?? null;
+        nextActiveTabId =
+          activeSpace.activeTabId ??
+          pickReplacementUnpinnedTabInSpace(nextItems, activeSpace, deletedIdSet) ??
+          null;
       } else {
         nextActiveTabId = null;
       }
@@ -726,7 +719,7 @@ export function closeTab(
 
   const nextSpaces = state.spaces.map((space) => {
     if (loc.spaceId === space.id) {
-      const candidate = pickReplacementTabInSpace(state.items, space, excluded, tabId);
+      const candidate = pickReplacementUnpinnedTabInSpace(state.items, space, excluded, tabId);
       if (state.activeTabId === tabId) {
         replacementForActive = candidate;
       }
@@ -736,7 +729,7 @@ export function closeTab(
       return space;
     }
     if (space.activeTabId === tabId) {
-      const candidate = pickReplacementTabInSpace(state.items, space, excluded, tabId);
+      const candidate = pickReplacementUnpinnedTabInSpace(state.items, space, excluded, tabId);
       return withSpaceActiveTab(space, candidate ?? undefined);
     }
     return space;
@@ -752,7 +745,8 @@ export function closeTab(
       ) {
         replacementForActive = activeSpace.activeTabId;
       } else {
-        replacementForActive = pickReplacementTabInSpace(state.items, activeSpace, excluded) ?? null;
+        replacementForActive =
+          pickReplacementUnpinnedTabInSpace(state.items, activeSpace, excluded) ?? null;
       }
     } else {
       replacementForActive = null;
@@ -897,7 +891,7 @@ export function moveItem(state: WorkspaceState, itemId: string, target: DropTarg
     const srcIdx = nextSpaces.findIndex((s) => s.id === loc.spaceId);
     const srcSpace = srcIdx !== -1 ? nextSpaces[srcIdx] : undefined;
     if (srcSpace && srcSpace.activeTabId && movedTabIds.has(srcSpace.activeTabId)) {
-      const replacement = collectSpaceTabIds(nextItems, srcSpace)[0];
+      const replacement = srcSpace.unpinnedIds.find((id) => nextItems[id]?.type === 'tab');
       nextSpaces[srcIdx] = withSpaceActiveTab(srcSpace, replacement);
     }
   }
@@ -1075,9 +1069,8 @@ export function clearUnpinnedTabs(
     if (space.id !== spaceId) return space;
     const cleared: Space = { ...space, unpinnedIds: [] };
     if (space.activeTabId && deletedSet.has(space.activeTabId)) {
-      const replacement = collectSpaceTabIds(nextItems, cleared)[0];
-      updatedTargetSpaceActiveTabId = replacement;
-      return withSpaceActiveTab(cleared, replacement);
+      updatedTargetSpaceActiveTabId = undefined;
+      return withSpaceActiveTab(cleared, undefined);
     }
     updatedTargetSpaceActiveTabId = cleared.activeTabId;
     return cleared;
