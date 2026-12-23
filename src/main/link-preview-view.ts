@@ -1,9 +1,9 @@
 import { BrowserWindow, screen, WebContentsView, type Rectangle } from 'electron';
 import {
   computeLinkPreviewBounds,
+  estimatePreviewHeight,
   estimatePreviewWidth,
   formatLinkPreview,
-  LINK_PREVIEW_HEIGHT,
   type LinkPreviewParts,
 } from '../shared/link-preview';
 import { IPC } from '../shared/types';
@@ -116,6 +116,7 @@ export class LinkPreviewController {
       y: cursorScreen.y - contentBounds.y,
     };
     const pillWidth = estimatePreviewWidth(parts, anchor.width);
-    return computeLinkPreviewBounds(anchor, cursorInWindow, pillWidth, LINK_PREVIEW_HEIGHT);
+    const pillHeight = estimatePreviewHeight(parts, pillWidth);
+    return computeLinkPreviewBounds(anchor, cursorInWindow, pillWidth, pillHeight);
   }
 }

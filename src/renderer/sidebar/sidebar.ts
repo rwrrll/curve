@@ -16,6 +16,7 @@ import {
   getMonogram,
   getMonogramColor,
   resolveNavigationInput,
+  splitDisplayUrlParts,
 } from '../../shared/url-utils';
 import {
   DEFAULT_SPACE_ACCENTS,
@@ -352,8 +353,23 @@ function renderTopNavAndUrl(snapshot: AppSnapshot): void {
 
   if (activeTab) {
     const effectiveUrl = getEffectiveTabUrl(activeTab, activeRuntime);
-    const displayHost = getDisplayHost(effectiveUrl);
-    els.urlPillText.textContent = displayHost || effectiveUrl || getTabDisplayTitle(activeTab);
+    const urlParts = splitDisplayUrlParts(effectiveUrl);
+    if (urlParts) {
+      els.urlPillText.textContent = '';
+      if (urlParts.subdomain) {
+        const subSpan = document.createElement('span');
+        subSpan.className = 'url-pill-sub';
+        subSpan.textContent = urlParts.subdomain;
+        els.urlPillText.appendChild(subSpan);
+      }
+      const domainSpan = document.createElement('span');
+      domainSpan.className = 'url-pill-domain';
+      domainSpan.textContent = urlParts.domain;
+      els.urlPillText.appendChild(domainSpan);
+    } else {
+      const displayHost = getDisplayHost(effectiveUrl);
+      els.urlPillText.textContent = displayHost || effectiveUrl || getTabDisplayTitle(activeTab);
+    }
     els.urlPillText.classList.remove('placeholder');
     els.urlPill.title = effectiveUrl || getTabDisplayTitle(activeTab);
     els.btnCopyUrl.hidden = !effectiveUrl;

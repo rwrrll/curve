@@ -29,37 +29,57 @@
         height: 100%;
         display: flex;
         align-items: center;
-        padding: 0 10px;
+        flex-wrap: nowrap;
+        padding: 4px 10px;
         border-radius: 7px;
         background: rgba(24, 26, 32, 0.92);
         border: 1px solid rgba(255, 255, 255, 0.12);
         box-shadow: 0 4px 12px rgba(0, 0, 0, 0.35);
         font-size: 11.5px;
-        line-height: 1;
+        line-height: 1.35;
+        overflow: hidden;
+      }
+      #sub {
+        flex: 0 4 auto;
+        min-width: 0;
+        color: rgba(255, 255, 255, 0.58);
         white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
+        direction: rtl;
+        unicode-bidi: plaintext;
       }
       #host {
-        color: rgba(255, 255, 255, 0.94);
+        flex: 0 0 auto;
+        max-width: 100%;
+        color: rgba(255, 255, 255, 0.96);
         font-weight: 500;
-        flex-shrink: 0;
+        white-space: normal;
+        overflow-wrap: anywhere;
+        word-break: break-word;
       }
       #rest {
+        flex: 0 5 auto;
+        min-width: 0;
         color: rgba(255, 255, 255, 0.56);
+        white-space: nowrap;
         overflow: hidden;
         text-overflow: ellipsis;
       }
     </style>
   </head>
   <body>
-    <div id="pill"><span id="host"></span><span id="rest"></span></div>
+    <div id="pill"><span id="sub"></span><span id="host"></span><span id="rest"></span></div>
     <script>
+      const subEl = document.getElementById('sub');
       const hostEl = document.getElementById('host');
       const restEl = document.getElementById('rest');
       window.arcLinkPreview.onUpdate((parts) => {
+        subEl.textContent = parts.subdomain || '';
+        subEl.hidden = !parts.subdomain;
         hostEl.textContent = parts.host || '';
         restEl.textContent = parts.rest || '';
+        restEl.hidden = !parts.rest;
       });
     </script>
   </body>

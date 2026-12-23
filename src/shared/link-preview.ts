@@ -1,4 +1,7 @@
+import { splitDisplayUrlParts } from './url-utils';
+
 export interface LinkPreviewParts {
+  subdomain: string;
   host: string;
   rest: string;
   full: string;
@@ -21,24 +24,46 @@ export function formatLinkPreview(rawUrl: string): LinkPreviewParts | null {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
 
+  const split = splitDisplayUrlParts(trimmed);
+  if (split) {
+    let rest = split.path;
+    try {
+      const parsed = new URL(trimmed);
+      rest = `${parsed.pathname === '/' && !parsed.search && !parsed.hash ? '' : parsed.pathname}${parsed.search}${parsed.hash}`;
+    } catch {
+      // Fall back to split.path
+    }
+    return {
+      subdomain: split.subdomain,
+      host: split.domain,
+      rest,
+      full: trimmed,
+    };
+  }
+
   try {
     const parsed = new URL(trimmed);
-    if (parsed.protocol === 'http:' || parsed.protocol === 'https:') {
-      const host = parsed.host;
-      const rest = `${parsed.pathname === '/' && !parsed.search && !parsed.hash ? '' : parsed.pathname}${parsed.search}${parsed.hash}`;
-      return { host, rest, full: trimmed };
-    }
-    return { host: parsed.protocol, rest: trimmed.slice(parsed.protocol.length), full: trimmed };
+    return { subdomain: '', host: parsed.protocol, rest: trimmed.slice(parsed.protocol.length), full: trimmed };
   } catch {
-    return { host: '', rest: trimmed, full: trimmed };
+    return { subdomain: '', host: '', rest: trimmed, full: trimmed };
   }
 }
 
 export function estimatePreviewWidth(parts: LinkPreviewParts, maxAvailableWidth: number): number {
-  const charCount = parts.host.length + parts.rest.length;
+  const charCount = parts.subdomain.length + parts.host.length + parts.rest.length;
   const estimated = Math.round(charCount * 6.8 + 26);
   const cap = Math.max(LINK_PREVIEW_MIN_WIDTH, Math.min(LINK_PREVIEW_MAX_WIDTH, maxAvailableWidth - EDGE_INSET * 2));
   return Math.max(LINK_PREVIEW_MIN_WIDTH, Math.min(cap, estimated));
+}
+
+export function estimatePreviewHeight(parts: LinkPreviewParts, pillWidth: number): number {
+  const innerWidth = Math.max(60, pillWidth - 20);
+  const estimatedHostWidth = parts.host.length * 7.4;
+  if (estimatedHostWidth <= innerWidth) {
+    return LINK_PREVIEW_HEIGHT;
+  }
+  const lines = Math.min(5, Math.ceil(estimatedHostWidth / innerWidth));
+  return Math.max(LINK_PREVIEW_HEIGHT, lines * 16 + 12);
 }
 
 export function computeLinkPreviewBounds(
