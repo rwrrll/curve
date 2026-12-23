@@ -29,8 +29,10 @@ interface GitHubReleaseResponse {
 let initialized = false;
 let manualCheckInFlight = false;
 let checkInProgress = false;
+let downloadingUpdate = false;
 let lastNotifiedLinuxVersion: string | null = null;
 let getParentWindow: () => BrowserWindow | null = () => null;
+let notifyStatus: (message: string) => void = () => {};
 
 function parseSemverParts(raw: string): [number, number, number] | null {
   const match = /^v?(\d+)\.(\d+)\.(\d+)/i.exec(raw.trim());
@@ -269,8 +271,14 @@ async function checkForLinuxUpdates(manual: boolean): Promise<void> {
   }
 }
 
-export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
+export function initAutoUpdater(
+  getWindow: () => BrowserWindow | null,
+  onStatus?: (message: string) => void,
+): void {
   getParentWindow = getWindow;
+  if (onStatus) {
+    notifyStatus = onStatus;
+  }
   if (initialized) return;
 
   if (isLinuxAutoUpdateSupported()) {
@@ -305,11 +313,15 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
   });
 
   autoUpdater.on('update-available', () => {
-    // Squirrel.Mac downloads the signed zip automatically in the background
+    downloadingUpdate = true;
+    if (manualCheckInFlight) {
+      notifyStatus('Update found — downloading in the background…');
+    }
   });
 
   autoUpdater.on('update-not-available', () => {
     checkInProgress = false;
+    downloadingUpdate = false;
     if (!manualCheckInFlight) return;
     manualCheckInFlight = false;
     void showMessage({
@@ -322,6 +334,7 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
 
   autoUpdater.on('update-downloaded', (_event, _releaseNotes, releaseName) => {
     checkInProgress = false;
+    downloadingUpdate = false;
     manualCheckInFlight = false;
     const versionLabel = releaseName || 'a new version';
     void showMessage({
@@ -341,6 +354,7 @@ export function initAutoUpdater(getWindow: () => BrowserWindow | null): void {
 
   autoUpdater.on('error', (err) => {
     checkInProgress = false;
+    downloadingUpdate = false;
     console.warn('[updater] Update check error:', err.message);
     if (!manualCheckInFlight) return;
     manualCheckInFlight = false;
@@ -384,6 +398,11 @@ export function checkForUpdates(manual: boolean): void {
 
   if (manual) {
     manualCheckInFlight = true;
+    notifyStatus(
+      downloadingUpdate
+        ? 'Downloading update in the background…'
+        : 'Checking for updates…',
+    );
   }
   if (checkInProgress) return;
 

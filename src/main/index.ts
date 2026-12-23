@@ -1610,7 +1610,7 @@ function bootstrap(): void {
       const nextUrl = pendingExternalUrls.shift();
       if (nextUrl) openExternalUrlInTab(nextUrl);
     }
-    initAutoUpdater(() => mainWindow);
+    initAutoUpdater(() => mainWindow, showToast);
   });
 }
 
