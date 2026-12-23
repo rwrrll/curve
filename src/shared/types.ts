@@ -90,10 +90,24 @@ export interface TabRuntimeState {
   audible: boolean;
 }
 
+export interface SystemTheme {
+  source: 'omarchy';
+  mode: 'dark' | 'light';
+  accent: string;
+  background: string;
+  darkBackground: string;
+  lighterBackground: string;
+  foreground: string;
+  muted: string;
+  selection: string;
+  danger: string;
+}
+
 export interface AppSnapshot {
   workspace: WorkspaceState;
   runtime: Record<string, TabRuntimeState>;
   platform: NodeJS.Platform;
+  systemTheme?: SystemTheme;
   toast?: { id: number; message: string };
 }
 
@@ -106,6 +120,7 @@ export interface CommandBarOpenPayload {
   activeSpaceId: string;
   workspace: WorkspaceState;
   runtime: Record<string, TabRuntimeState>;
+  systemTheme?: SystemTheme;
 }
 
 export type CommandBarAction =

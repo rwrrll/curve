@@ -8,6 +8,7 @@ import {
   dialog,
   ipcMain,
   Menu,
+  nativeTheme,
   session,
   webContents,
   type Input,
@@ -32,6 +33,7 @@ import {
   type ModalOpenPayload,
   type ModalResult,
   type NativeContextMenuItem,
+  type SystemTheme,
   type TabItem,
   type WorkspaceState,
 } from '../shared/types';
@@ -49,6 +51,7 @@ import { DownloadsOverlayController } from './downloads-view';
 import { FindBarController } from './find-bar-view';
 import { LinkPreviewController } from './link-preview-view';
 import { ModalController } from './modal-view';
+import { OmarchyThemeWatcher } from './omarchy-theme';
 import { setupApplicationMenu } from './menu';
 import { WorkspaceStore } from './store';
 import { checkForUpdates, initAutoUpdater } from './updater';
@@ -81,6 +84,12 @@ let isQuitting = false;
 let lastWindowBg: string | null = null;
 let migrationPromptOpen = false;
 let pendingStorageMigration: { copiedDirs: string[]; backupDir: string } | null = null;
+let omarchyThemeWatcher: OmarchyThemeWatcher | null = null;
+let currentSystemTheme: SystemTheme | null = null;
+
+function applySystemNativeTheme(theme: SystemTheme | null): void {
+  nativeTheme.themeSource = theme ? theme.mode : 'system';
+}
 
 function getLayout(ws: WorkspaceState): ViewLayout {
   return {
@@ -100,7 +109,9 @@ function sendSnapshot(): void {
   if (!state || !mainWindow || mainWindow.isDestroyed()) return;
   const activeSpaceId = state.activeSpaceId;
   const surface =
-    state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ?? FALLBACK_BG;
+    currentSystemTheme?.background ??
+    state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ??
+    FALLBACK_BG;
   if (surface !== lastWindowBg) {
     lastWindowBg = surface;
     mainWindow.setBackgroundColor(surface);
@@ -109,6 +120,7 @@ function sendSnapshot(): void {
     workspace: state,
     runtime: viewManager?.getRuntimeMap() ?? {},
     platform: process.platform,
+    ...(currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
   };
   mainWindow.webContents.send(IPC.STATE_UPDATE, snapshot);
 }
@@ -172,6 +184,7 @@ function openCommandBar(mode: CommandBarMode): void {
     activeSpaceId: state.activeSpaceId,
     workspace: state,
     runtime: viewManager?.getRuntimeMap() ?? {},
+    ...(currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
   });
 }
 
@@ -755,6 +768,7 @@ function registerIpcHandlers(): void {
       workspace: state,
       runtime: viewManager?.getRuntimeMap() ?? {},
       platform: process.platform,
+      ...(currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
     };
   });
 
@@ -1163,7 +1177,9 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
 
   const activeSpaceId = state.activeSpaceId;
   const backgroundColor =
-    state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ?? FALLBACK_BG;
+    currentSystemTheme?.background ??
+    state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ??
+    FALLBACK_BG;
   lastWindowBg = backgroundColor;
   const windowIcon = process.platform === 'darwin' ? undefined : resolveAppIconPath();
 
@@ -1469,6 +1485,8 @@ function bootstrap(): void {
 
   app.on('before-quit', () => {
     isQuitting = true;
+    omarchyThemeWatcher?.dispose();
+    omarchyThemeWatcher = null;
     if (store && state) {
       store.saveSync(state);
     }
@@ -1504,6 +1522,16 @@ function bootstrap(): void {
       if (dockIcon) {
         app.dock?.setIcon(dockIcon);
       }
+    }
+
+    if (process.platform === 'linux') {
+      omarchyThemeWatcher = new OmarchyThemeWatcher((theme) => {
+        currentSystemTheme = theme;
+        applySystemNativeTheme(theme);
+        sendSnapshot();
+      });
+      currentSystemTheme = omarchyThemeWatcher.start();
+      applySystemNativeTheme(currentSystemTheme);
     }
 
     store = new WorkspaceStore();

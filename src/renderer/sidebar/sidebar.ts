@@ -275,15 +275,29 @@ function countFolderTabs(
 function applyThemeAndPlatform(snapshot: AppSnapshot): void {
   const space = getActiveSpace(snapshot.workspace);
   const root = document.documentElement;
+  const sysTheme = snapshot.systemTheme;
 
-  if (space) {
-    root.style.setProperty('--space-accent', space.theme.accent);
-    root.style.setProperty('--space-surface', space.theme.surface);
-    root.style.setProperty(
-      '--space-surface-end',
-      space.theme.surfaceEnd ?? space.theme.surface,
-    );
-    document.body.classList.toggle('theme-light', space.theme.appearance === 'light');
+  if (sysTheme) {
+    root.style.setProperty('--space-accent', sysTheme.accent);
+    root.style.setProperty('--space-surface', sysTheme.background);
+    root.style.setProperty('--space-surface-end', sysTheme.darkBackground);
+    root.style.setProperty('--text-primary', sysTheme.foreground);
+    root.style.setProperty('--surface-active', sysTheme.selection);
+    root.style.setProperty('--danger', sysTheme.danger);
+    document.body.classList.toggle('theme-light', sysTheme.mode === 'light');
+  } else {
+    root.style.removeProperty('--text-primary');
+    root.style.removeProperty('--surface-active');
+    root.style.removeProperty('--danger');
+    if (space) {
+      root.style.setProperty('--space-accent', space.theme.accent);
+      root.style.setProperty('--space-surface', space.theme.surface);
+      root.style.setProperty(
+        '--space-surface-end',
+        space.theme.surfaceEnd ?? space.theme.surface,
+      );
+      document.body.classList.toggle('theme-light', space.theme.appearance === 'light');
+    }
   }
 
   document.body.classList.toggle('platform-darwin', snapshot.platform === 'darwin');

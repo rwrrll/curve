@@ -495,6 +495,7 @@ function handleOpen(payload: CommandBarOpenPayload): void {
   }
 
   const activeSpaceAccent =
+    payload.systemTheme?.accent ||
     payload.workspace.spaces.find((s) => s.id === payload.activeSpaceId)?.theme.accent ||
     DEFAULT_ACCENT;
   cardEl.style.setProperty('--space-accent', activeSpaceAccent);
