@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContentsView } from 'electron';
 import type { DownloadRecord } from '../shared/downloads';
+import { registerTrustedUiView } from './ipc-auth';
 import { IPC } from '../shared/types';
 
 export class DownloadsOverlayController {
@@ -91,6 +92,7 @@ export class DownloadsOverlayController {
       },
     });
     view.setBackgroundColor('#00000000');
+    registerTrustedUiView(view.webContents, this.htmlPath);
 
     view.webContents.once('did-finish-load', () => {
       this.ready = true;

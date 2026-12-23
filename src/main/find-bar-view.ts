@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContentsView, type Rectangle } from 'electron';
 import { IPC, type FindResultPayload } from '../shared/types';
+import { registerTrustedUiView } from './ipc-auth';
 
 const FIND_BAR_WIDTH = 404;
 const FIND_BAR_HEIGHT = 96;
@@ -97,6 +98,7 @@ export class FindBarController {
     view.setBackgroundColor('#00000000');
 
     const wc = view.webContents;
+    registerTrustedUiView(wc, this.htmlPath);
     wc.on('did-finish-load', () => {
       if (this.view !== view) return;
       this.ready = true;

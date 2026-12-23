@@ -7,6 +7,7 @@ import {
   type LinkPreviewParts,
 } from '../shared/link-preview';
 import { IPC } from '../shared/types';
+import { lockDownUiWebContents } from './ipc-auth';
 
 export class LinkPreviewController {
   private readonly win: BrowserWindow;
@@ -90,6 +91,7 @@ export class LinkPreviewController {
       },
     });
     view.setBackgroundColor('#00000000');
+    lockDownUiWebContents(view.webContents, this.htmlPath);
 
     view.webContents.once('did-finish-load', () => {
       this.ready = true;

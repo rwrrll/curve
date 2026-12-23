@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContentsView, type Rectangle } from 'electron';
 import { IPC, type CommandBarOpenPayload } from '../shared/types';
+import { registerTrustedUiView } from './ipc-auth';
 
 export class CommandBarController {
   private readonly win: BrowserWindow;
@@ -88,6 +89,7 @@ export class CommandBarController {
     view.setBackgroundColor('#00000000');
 
     const wc = view.webContents;
+    registerTrustedUiView(wc, this.htmlPath);
     wc.on('did-finish-load', () => {
       if (this.view !== view) return;
       this.ready = true;

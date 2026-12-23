@@ -1,5 +1,6 @@
 import { BrowserWindow, WebContentsView } from 'electron';
 import { IPC, type ModalOpenPayload } from '../shared/types';
+import { registerTrustedUiView } from './ipc-auth';
 
 export class ModalController {
   private readonly win: BrowserWindow;
@@ -77,6 +78,7 @@ export class ModalController {
       },
     });
     view.setBackgroundColor('#00000000');
+    registerTrustedUiView(view.webContents, this.htmlPath);
 
     view.webContents.once('did-finish-load', () => {
       this.ready = true;
