@@ -76,17 +76,18 @@ input {
 #sidebar-expand-btn {
   position: fixed;
   left: 0;
-  top: 44px;
+  top: 50%;
+  transform: translateY(-50%);
   z-index: 40;
-  width: 24px;
-  height: 54px;
+  width: var(--frame-inset);
+  height: 80px;
   padding: 0;
   border: none;
   background: transparent;
   cursor: pointer;
   display: none;
   align-items: center;
-  justify-content: flex-start;
+  justify-content: center;
   -webkit-app-region: no-drag;
 }
 
@@ -95,32 +96,25 @@ body.sidebar-collapsed #sidebar-expand-btn {
 }
 
 .expand-pill-inner {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  height: 34px;
-  margin-left: -12px;
-  border-radius: 0 9px 9px 0;
-  background: rgba(20, 25, 33, 0.84);
-  backdrop-filter: blur(14px);
-  border: 1px solid rgba(255, 255, 255, 0.14);
-  border-left: none;
-  color: rgba(255, 255, 255, 0.85);
-  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.32);
-  opacity: 0.45;
+  display: block;
+  width: 4px;
+  height: 44px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.3);
   transition:
-    margin-left 160ms cubic-bezier(0.2, 0.8, 0.2, 1),
-    opacity 160ms ease,
-    background-color 140ms ease;
+    height 150ms cubic-bezier(0.2, 0.8, 0.2, 1),
+    background-color 150ms ease,
+    opacity 150ms ease;
+}
+
+body.theme-light .expand-pill-inner {
+  background: rgba(16, 22, 30, 0.28);
 }
 
 #sidebar-expand-btn:hover .expand-pill-inner,
 #sidebar-expand-btn:focus-visible .expand-pill-inner {
-  margin-left: 0;
-  opacity: 1;
-  background: rgba(28, 35, 46, 0.96);
-  color: #ffffff;
+  height: 60px;
+  background: var(--space-accent);
 }
 
 /* ===========================
