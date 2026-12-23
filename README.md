@@ -22,75 +22,33 @@ No accounts. No cloud sync lock-in. No AI sidebars. Just your tabs on your machi
 
 ---
 
-## Quick Start (macOS — ~30 seconds)
+## Install
 
-1. Download **`Curve-0.1.2-mac-arm64.dmg`** (or `.zip`) from the [**Latest Release**](https://github.com/rwrrll/curve/releases/latest).
+### macOS
+
+1. Download the `.dmg` (or `.zip`) from the [**Latest Release**](https://github.com/rwrrll/curve/releases/latest).
 2. Drag **Curve** into `/Applications` and open it.
-3. On first launch, Curve automatically detects your Arc files and pops up a migration prompt with four choices:
-   - **Migrate Everything** — imports all **Spaces** (with theme colors), **Favorites**, **Folders**, **Tabs**, plus decrypts your **Arc Cookies** (one macOS Keychain prompt for `"Arc Safe Storage"`) and copies `Local Storage`, `IndexedDB`, `Session Storage`, and `WebStorage` on a 1-second restart so you stay logged in everywhere.
-   - **Spaces & Tabs Only** — skips cookies/Keychain and brings over just your Spaces, Folders, Favorites, and Tabs.
-   - **Not Now** / **Don't Ask Again** — start clean (you can always run migration later via `⌘T` → `Migrate from Arc` or **File → Import from Arc…**).
+3. On first launch, Curve detects your local Arc files and offers to migrate:
+   - **Migrate Everything** — imports **Spaces** (with theme colors), **Favorites**, **Folders**, and **Tabs**, plus decrypts **Arc Cookies** (one Keychain prompt for `"Arc Safe Storage"`) and copies `Local Storage`, `IndexedDB`, `Session Storage`, and `WebStorage` so you stay logged in.
+   - **Spaces & Tabs Only** — imports Spaces, Folders, Favorites, and Tabs without touching Keychain or cookies.
+   - **Not Now** / **Don't Ask Again** — start clean (re-run anytime via `⌘T` → `Migrate from Arc` or **File → Import from Arc…**).
 
-Curve **never** modifies anything inside `~/Library/Application Support/Arc/` and backs up existing Curve storage before copying.
+Curve never modifies `~/Library/Application Support/Arc/` and backs up existing Curve storage before copying.
 
-*(Prefer a standalone CLI migrator? `npm run migrate-arc` and `npm run migrate-arc-session` are still included in `scripts/`.)*
-
----
-
-## Build & Run From Source (macOS & Linux)
-
-```bash
-git clone https://github.com/rwrrll/curve.git && cd curve
-npm install
-npm start
-```
-
-| Command | What it does |
-| --- | --- |
-| `npm start` | Build and launch Curve |
-| `npm run migrate-arc` | Re-import Spaces, Favorites, Folders & Tabs from Arc (`--dry-run`, `--source`, `--dest`) |
-| `npm run migrate-arc-session` | Decrypt & copy Arc cookies + Local Storage / IndexedDB / Session Storage / WebStorage (macOS) |
-| `npm run install:mac` | Package `Curve.app` with custom icon and install to `/Applications` (Spotlight & Dock ready) |
-| `npm run package:mac` | Package `release/Curve.app` (pass `--sign "<Identity>" --release` for signed `.dmg` + `.zip`) |
-| `npm run install:linux` | Package & install Curve to `~/.local/{opt,bin,share}` (desktop launcher + icons, no `sudo`) |
-| `npm run install:arch` | Build and install a native Arch/Omarchy package via `pkgbuild/PKGBUILD` (`makepkg -fsi`) |
-| `npm run package:linux` | Package `release/curve-linux-<arch>/` (pass `--release` for `.tar.gz` + `.sha256`, `--set-default` for default browser) |
-| `npm test` | Run unit test suite (`node --test`) |
-| `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
-
----
-
-## Quick Start (Linux & Omarchy)
-
-### One-line install (Omarchy, Arch, or any Linux distro)
+### Linux & Omarchy
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/rwrrll/curve/main/scripts/install-linux.sh | bash
 ```
 
-- On **Omarchy / Arch**, this automatically downloads the release `curve-bin.PKGBUILD` and installs a pacman-managed package (`/opt/curve`, `/usr/bin/curve`, desktop entry, icons — appears in `Super+Space` and uninstalls cleanly with `pacman -R curve-bin`).
-- On **any other Linux distro** (or with `--user` for a zero-`sudo` / non-interactive install), it downloads and verifies the release tarball and installs to `~/.local/{opt,bin,share}`.
-- Flags: `--user` (no `sudo`), `--arch`, `--set-default`, `-y`/`--yes` (non-interactive `makepkg --noconfirm`), `--version <ver>`.
-
-### Build & install from source
-
-```bash
-git clone https://github.com/rwrrll/curve.git && cd curve
-npm run install:arch   # Omarchy / Arch (pacman-managed via pkgbuild/PKGBUILD)
-# or on any Linux distro (no sudo):
-npm install && npm run install:linux
-```
-
-### Make Curve Your Default Browser on Linux / Omarchy
-
-```bash
-env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser curve.desktop
-```
-
-(Or pass `--set-default` to `node scripts/package-linux.mjs --install --set-default`, or use **Alt → File → Make Default Browser…** inside Curve.) Unsetting `BROWSER` and `XDG_CURRENT_DESKTOP` ensures Omarchy's `Super+Shift+B` (`omarchy-launch-browser`) and `xdg-open` route directly to Curve.
-
-- **Extra Chromium flags:** Add one flag per line to `~/.config/curve-flags.conf` (Wayland and Omarchy `gnome-libsecret` keyring flags are handled automatically).
-- **Migrating Spaces from macOS:** Copy `~/Library/Application Support/curve/workspace.json` to `~/.config/curve/workspace.json`.
+- **Omarchy / Arch:** installs a pacman-managed package (`/opt/curve`, `/usr/bin/curve`, desktop entry, icons — appears in `Super+Space` and uninstalls with `pacman -R curve-bin`).
+- **Other Linux distros (or `--user` for no `sudo`):** downloads and verifies the release tarball and installs to `~/.local/{opt,bin,share}`.
+- **Default browser:** pass `--set-default` to the installer, use **Alt → File → Make Default Browser…**, or run:
+  ```bash
+  env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser curve.desktop
+  ```
+- **Extra Chromium flags:** add one flag per line to `~/.config/curve-flags.conf` (Wayland and Omarchy `gnome-libsecret` keyring integration are automatic).
+- **Moving Spaces from macOS:** copy `~/Library/Application Support/curve/workspace.json` to `~/.config/curve/workspace.json`.
 
 ---
 
@@ -98,7 +56,7 @@ env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser curve.d
 
 - **Spaces** — color-tinted workspaces with one-click & keyboard switching (`⌃1`–`⌃9`, `⌘⌥←/→`)
 - **Vertical Sidebar** — Favorites grid, Pinned tabs, nested collapsible **Folders**, Unpinned ("Today") tabs, drag-and-drop reordering, inline rename, resizable width, collapsible to minimal 8px chrome on all 4 sides (`⌘S`)
-- **Floating `⌘T` / `⌘L` Command Bar** — transparent overlay above live webpages with instant fuzzy search across all tabs & spaces, smart URL detection (handles `localhost`, Tailscale/LAN IPs, and `host:port`), and Google search fallback
+- **Floating `⌘T` / `⌘L` Command Bar** — transparent overlay above live webpages with instant fuzzy search across all tabs & spaces, smart URL detection (`localhost`, Tailscale/LAN IPs, `host:port`), and Google search fallback
 - **Lazy Tab Loading** — migrates hundreds of tabs without melting your RAM; tabs spin up Chromium `WebContentsView`s on demand with LRU sleeping (24 live views max)
 - **Arc Pinned-Tab Semantics** — closing a pinned tab (`⌘W`) unloads/resets it instead of deleting your pin; `⌘⇧W` or right-click removes it
 - **Tiny Codebase** — vanilla TypeScript + CSS + `esbuild` + Electron 35 (zero frontend framework bloat)
@@ -120,14 +78,37 @@ env -u BROWSER XDG_CURRENT_DESKTOP= xdg-settings set default-web-browser curve.d
 
 ---
 
+## Build & Develop From Source
+
+```bash
+git clone https://github.com/rwrrll/curve.git && cd curve
+npm install
+npm start
+```
+
+| Command | What it does |
+| --- | --- |
+| `npm start` | Build and launch Curve |
+| `npm test` | Run unit test suite (`node --test`) |
+| `npm run typecheck` | Strict TypeScript check (`tsc --noEmit`) |
+| `npm run install:mac` | Package `Curve.app` and install to `/Applications` |
+| `npm run package:mac` | Package `release/Curve.app` (`--sign "<Identity>" --release` for `.dmg` + `.zip`) |
+| `npm run install:arch` | Build and install native Arch/Omarchy package via `pkgbuild/PKGBUILD` (`makepkg -fsi`) |
+| `npm run install:linux` | Package and install to `~/.local/{opt,bin,share}` (no `sudo`) |
+| `npm run package:linux` | Package `release/curve-linux-<arch>/` (`--release` for `.tar.gz` + `.sha256`) |
+| `npm run migrate-arc` | CLI import of Arc Spaces, Favorites, Folders & Tabs (`--dry-run`, `--source`, `--dest`) |
+| `npm run migrate-arc-session` | CLI decrypt & copy of Arc cookies and site storage (macOS) |
+
+---
+
 ## For Coding Agents
 
-If a human just handed you this repo to get them off Arc fast:
-1. Workspace schema & state live in `src/shared/types.ts` and `src/shared/workspace-ops.ts`.
-2. Arc sidebar JSON importer (`StorableSidebar.json` → `workspace.json`): `src/shared/arc-importer.ts` and `scripts/migrate-arc.ts`.
-3. Arc macOS Keychain cookie + storage migrator: `scripts/migrate-arc-session.ts`.
-4. Override storage directory for isolated testing with `CURVE_DATA_DIR=/tmp/test-dir CURVE_ALLOW_MULTI=1`.
-5. Run `npm run typecheck && npm test` to verify changes.
+- **Non-interactive Linux install:** `curl -fsSL https://raw.githubusercontent.com/rwrrll/curve/main/scripts/install-linux.sh | bash -s -- --user --set-default` (no `sudo` or TTY; use `--arch --yes` with passwordless `sudo` on Arch/Omarchy).
+- **State & workspace model:** `src/shared/types.ts`, `src/shared/workspace-ops.ts`, `src/main/store.ts`.
+- **Arc migration:** `src/shared/arc-importer.ts` (`StorableSidebar.json` → `workspace.json`), `scripts/migrate-arc.ts`, `scripts/migrate-arc-session.ts`.
+- **Packaging:** `scripts/package-mac.mjs`, `scripts/package-linux.mjs`, `pkgbuild/PKGBUILD`, `.github/workflows/release-linux.yml`.
+- **Isolated testing:** `CURVE_DATA_DIR=/tmp/test-dir CURVE_ALLOW_MULTI=1`.
+- **Verify changes:** `npm run typecheck && npm test`.
 
 ## License
 
