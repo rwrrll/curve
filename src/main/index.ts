@@ -23,7 +23,7 @@ import {
 } from '../shared/closed-tabs';
 import { matchShortcut } from '../shared/shortcuts';
 import { formatWindowTitle, isAllowedTabUrl } from '../shared/url-utils';
-import { installSessionPermissionHandlers } from './permissions';
+import { installSessionPermissionHandlers, type PermissionController } from './permissions';
 import { isAuthorizedIpcEvent, registerTrustedUiView } from './ipc-auth';
 import {
   IPC,
@@ -77,6 +77,7 @@ let linkPreview: LinkPreviewController | null = null;
 let modalOverlay: ModalController | null = null;
 let downloadsOverlay: DownloadsOverlayController | null = null;
 let downloadManager: DownloadManager | null = null;
+let permissionController: PermissionController | null = null;
 let pendingModalResolve: ((result: ModalResult | null) => void) | null = null;
 let lastFindQuery = '';
 let findTabId: string | null = null;
@@ -1165,12 +1166,15 @@ function registerIpcHandlers(): void {
 
         if (action.mode === 'navigate' && state.activeTabId && activeTab) {
           const targetTabId = state.activeTabId;
-          state = ops.updateTabMetadata(state, targetTabId, {
-            url: resolved.url,
-            title: resolved.displayLabel,
-          });
-          const updatedTab = getTabItem(state, targetTabId) ?? activeTab;
-          viewManager?.navigateTab(targetTabId, resolved.url, updatedTab);
+          const isLoaded = Boolean(viewManager?.getRuntimeFor(targetTabId)?.loaded);
+          if (!isLoaded) {
+            state = ops.updateTabMetadata(state, targetTabId, {
+              url: resolved.url,
+              title: resolved.displayLabel,
+            });
+          }
+          const targetTab = getTabItem(state, targetTabId) ?? activeTab;
+          viewManager?.navigateTab(targetTabId, resolved.url, targetTab);
           viewManager?.focusActiveView();
           broadcastState();
         } else {
@@ -1261,6 +1265,10 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
         viewManager?.focusActiveView();
       }
       broadcastState();
+    },
+    onRequestPopupPermission: async (sourceUrl) => {
+      if (!permissionController) return false;
+      return permissionController.requestOriginPermission(sourceUrl, 'popups');
     },
     onShortcut: (event) => {
       handleShortcut(event);
@@ -1623,7 +1631,10 @@ function bootstrap(): void {
       const nextUrl = pendingExternalUrls.shift();
       if (nextUrl) openExternalUrlInTab(nextUrl);
     }
-    installSessionPermissionHandlers(session.defaultSession, () => mainWindow);
+    permissionController = installSessionPermissionHandlers(
+      session.defaultSession,
+      () => mainWindow,
+    );
 
     initAutoUpdater(() => mainWindow, showToast);
   });

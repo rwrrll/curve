@@ -12,6 +12,7 @@ describe('PermissionPolicyStore', () => {
     assert.equal(store.check('https://example.com', 'media'), false);
     assert.equal(store.check('https://example.com', 'geolocation'), false);
     assert.equal(store.check('https://example.com', 'notifications'), false);
+    assert.equal(store.check('https://example.com', 'popups'), false);
     assert.equal(store.check('file:///etc/passwd', 'media'), false);
     assert.equal(store.check('', 'fullscreen'), false);
   });

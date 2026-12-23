@@ -20,6 +20,7 @@ export const PROMPTABLE_PERMISSION_LABELS: Record<string, string> = {
   serial: 'connect to serial ports',
   usb: 'connect to USB devices',
   'window-management': 'manage windows across displays',
+  popups: 'open pop-up windows',
 };
 
 export function normalizePermissionOrigin(rawUrl: string | undefined): string | null {

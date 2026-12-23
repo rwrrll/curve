@@ -6,48 +6,27 @@ import {
   PROMPTABLE_PERMISSION_LABELS,
 } from '../shared/permissions';
 
+export interface PermissionController {
+  store: PermissionPolicyStore;
+  requestOriginPermission: (rawUrl: string, permission: string) => Promise<boolean>;
+}
+
 export function installSessionPermissionHandlers(
   ses: Session,
   getWindow: () => BrowserWindow | null,
   store = new PermissionPolicyStore(),
-): PermissionPolicyStore {
+): PermissionController {
   const inflightPrompts = new Map<string, Promise<boolean>>();
 
-  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
-    return store.check(requestingOrigin, permission, details?.mediaType);
-  });
-
-  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
-    const rawUrl = details.requestingUrl || webContents.getURL();
-    const origin = normalizePermissionOrigin(rawUrl);
-    if (!origin) {
-      callback(false);
-      return;
-    }
-
-    const mediaTypes =
-      'mediaTypes' in details && Array.isArray(details.mediaTypes)
-        ? details.mediaTypes
-        : undefined;
-
-    const existing = store.getDecision(origin, permission, mediaTypes);
-    if (existing !== null) {
-      callback(existing === 'allow');
-      return;
-    }
-
-    // Default-deny unrecognized/internal permissions without prompting
-    if (!(permission in PROMPTABLE_PERMISSION_LABELS)) {
-      callback(false);
-      return;
-    }
-
-    const pendingKeys = store.getPendingKeys(origin, permission, mediaTypes);
+  const promptForKeys = (
+    origin: string,
+    permission: string,
+    pendingKeys: readonly string[],
+  ): Promise<boolean> => {
     const promptKey = `${origin}\0${pendingKeys.slice().sort().join(',')}`;
     const existingPrompt = inflightPrompts.get(promptKey);
     if (existingPrompt) {
-      void existingPrompt.then((allowed) => callback(allowed));
-      return;
+      return existingPrompt;
     }
 
     const pendingMediaTypes =
@@ -83,8 +62,54 @@ export function installSessionPermissionHandlers(
     })();
 
     inflightPrompts.set(promptKey, promptPromise);
-    void promptPromise.then((allowed) => callback(allowed));
+    return promptPromise;
+  };
+
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
+    return store.check(requestingOrigin, permission, details?.mediaType);
   });
 
-  return store;
+  ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
+    const rawUrl = details.requestingUrl || webContents.getURL();
+    const origin = normalizePermissionOrigin(rawUrl);
+    if (!origin) {
+      callback(false);
+      return;
+    }
+
+    const mediaTypes =
+      'mediaTypes' in details && Array.isArray(details.mediaTypes)
+        ? details.mediaTypes
+        : undefined;
+
+    const existing = store.getDecision(origin, permission, mediaTypes);
+    if (existing !== null) {
+      callback(existing === 'allow');
+      return;
+    }
+
+    // Default-deny unrecognized/internal permissions without prompting
+    if (!(permission in PROMPTABLE_PERMISSION_LABELS)) {
+      callback(false);
+      return;
+    }
+
+    const pendingKeys = store.getPendingKeys(origin, permission, mediaTypes);
+    void promptForKeys(origin, permission, pendingKeys).then((allowed) => callback(allowed));
+  });
+
+  const requestOriginPermission = async (
+    rawUrl: string,
+    permission: string,
+  ): Promise<boolean> => {
+    const origin = normalizePermissionOrigin(rawUrl);
+    if (!origin) return false;
+    const existing = store.getDecision(origin, permission);
+    if (existing !== null) return existing === 'allow';
+    if (!(permission in PROMPTABLE_PERMISSION_LABELS)) return false;
+    const pendingKeys = store.getPendingKeys(origin, permission);
+    return promptForKeys(origin, permission, pendingKeys);
+  };
+
+  return { store, requestOriginPermission };
 }

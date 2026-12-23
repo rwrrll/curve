@@ -8,6 +8,8 @@ import type {
   TabRuntimeState,
   WorkspaceState,
 } from './types';
+import { formatDisplayUrl } from './url-utils';
+
 
 export const DEFAULT_SPACE_ACCENTS: readonly string[] = [
   '#6cb9d9', // sky
@@ -151,20 +153,7 @@ function getDisplayHostLocal(url: string): string {
 }
 
 function formatSubtitleUrl(url: string): string {
-  const trimmed = url.trim();
-  if (!trimmed) return '';
-  try {
-    const parsed = new URL(trimmed);
-    if (parsed.hostname) {
-      const host = parsed.hostname.replace(/^www\./i, '');
-      const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
-      const combined = `${host}${path}`;
-      return combined.length > 72 ? `${combined.slice(0, 71)}…` : combined;
-    }
-    return trimmed;
-  } catch {
-    return trimmed;
-  }
+  return formatDisplayUrl(url, 72);
 }
 
 export function getTabDisplayTitle(tab: TabItem): string {

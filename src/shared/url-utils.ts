@@ -111,6 +111,35 @@ function isDomainInput(input: string): boolean {
   return tld !== undefined && TLD_RE.test(tld);
 }
 
+export function formatDisplayUrl(rawUrl: string, maxLength = 72): string {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return '';
+  try {
+    const parsed = new URL(trimmed);
+    if (!parsed.hostname) return trimmed;
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const port = parsed.port ? `:${parsed.port}` : '';
+    const hostPort = `${host}${port}`;
+    const rawPath = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+
+    // If host+port alone exceeds budget, left-truncate subdomains so registrable domain + port remain visible
+    if (hostPort.length >= maxLength) {
+      if (maxLength <= 1) return '…';
+      return `…${hostPort.slice(hostPort.length - (maxLength - 1))}`;
+    }
+
+    if (!rawPath) return hostPort;
+    const combined = `${hostPort}${rawPath}`;
+    if (combined.length <= maxLength) return combined;
+
+    const remainingForPath = maxLength - hostPort.length - 1;
+    if (remainingForPath <= 0) return hostPort;
+    return `${hostPort}${rawPath.slice(0, remainingForPath)}…`;
+  } catch {
+    return trimmed.length > maxLength ? `${trimmed.slice(0, maxLength - 1)}…` : trimmed;
+  }
+}
+
 export function getDisplayHost(url: string): string {
   try {
     const parsed = new URL(url);

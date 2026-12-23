@@ -21,9 +21,13 @@ export interface ViewLayout {
 }
 
 export interface ViewManagerCallbacks {
-  onTabMetadataUpdate: (tabId: string, patch: { title?: string; url?: string; favicon?: string }) => void;
+  onTabMetadataUpdate: (
+    tabId: string,
+    patch: { title?: string; url?: string; favicon?: string },
+  ) => void;
   onRuntimeChange: () => void;
   onOpenNewTab: (url: string, activate: boolean) => void;
+  onRequestPopupPermission?: (sourceUrl: string) => Promise<boolean>;
   onShortcut: (event: ShortcutEvent) => void;
   onFindResult?: (tabId: string, result: FindResultPayload) => void;
   onTargetUrlChange?: (tabId: string, url: string) => void;
@@ -100,11 +104,21 @@ export class ViewManager {
     if (existing && !existing.webContents.isDestroyed()) {
       const state = this.runtime.get(tabId);
       if (state) {
-        state.currentUrl = url;
+        // Keep currentUrl at the committed URL until did-navigate commits
         state.loading = true;
       }
       this.touchLru(tabId);
-      void existing.webContents.loadURL(url).catch(() => {});
+      void existing.webContents.loadURL(url).catch(() => {
+        if (!existing.webContents.isDestroyed()) {
+          const current = this.runtime.get(tabId);
+          if (current) {
+            current.loading = false;
+            const committed = existing.webContents.getURL();
+            if (committed) current.currentUrl = committed;
+            this.callbacks.onRuntimeChange();
+          }
+        }
+      });
       this.callbacks.onRuntimeChange();
       return;
     }
@@ -348,9 +362,26 @@ export class ViewManager {
 
     wc.on('did-stop-loading', () => {
       if (wc.isDestroyed()) return;
+      const committedUrl = wc.getURL();
       if (
         patchRuntime({
           loading: false,
+          ...(committedUrl ? { currentUrl: committedUrl } : {}),
+          canGoBack: wc.navigationHistory.canGoBack(),
+          canGoForward: wc.navigationHistory.canGoForward(),
+        })
+      ) {
+        this.callbacks.onRuntimeChange();
+      }
+    });
+
+    wc.on('did-fail-load', (_event, _errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+      if (!isMainFrame || wc.isDestroyed()) return;
+      const committedUrl = wc.getURL();
+      if (
+        patchRuntime({
+          loading: false,
+          ...(committedUrl ? { currentUrl: committedUrl } : {}),
           canGoBack: wc.navigationHistory.canGoBack(),
           canGoForward: wc.navigationHistory.canGoForward(),
         })
@@ -433,9 +464,41 @@ export class ViewManager {
       }
     });
 
+    let lastUserActivationAt = 0;
+    wc.on('input-event', (_event, inputEvent) => {
+      const t = inputEvent.type;
+      if (
+        t === 'mouseDown' ||
+        t === 'mouseUp' ||
+        t === 'keyDown' ||
+        t === 'rawKeyDown' ||
+        t === 'gestureTap' ||
+        t === 'touchEnd'
+      ) {
+        lastUserActivationAt = Date.now();
+      }
+    });
+
     wc.setWindowOpenHandler(({ url, disposition }) => {
-      if (url && isAllowedTabUrl(url)) {
-        this.callbacks.onOpenNewTab(url, disposition !== 'background-tab');
+      if (!url || !isAllowedTabUrl(url)) {
+        return { action: 'deny' };
+      }
+      const hasUserActivation = Date.now() - lastUserActivationAt <= 1000;
+      const activate = disposition !== 'background-tab';
+      if (hasUserActivation) {
+        lastUserActivationAt = 0;
+        this.callbacks.onOpenNewTab(url, activate);
+        return { action: 'deny' };
+      }
+
+      // Unsolicited popup (no recent user gesture): default-deny unless per-origin approved
+      const sourceUrl = wc.getURL();
+      if (sourceUrl && this.callbacks.onRequestPopupPermission) {
+        void this.callbacks.onRequestPopupPermission(sourceUrl).then((allowed) => {
+          if (allowed && !wc.isDestroyed()) {
+            this.callbacks.onOpenNewTab(url, activate);
+          }
+        });
       }
       return { action: 'deny' };
     });

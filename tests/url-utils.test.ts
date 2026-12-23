@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_SEARCH_ENGINE,
   extractExternalUrlsFromArgv,
+  formatDisplayUrl,
   formatWindowTitle,
   getDisplayHost,
   isAllowedTabUrl,
@@ -287,5 +288,22 @@ describe('isAllowedTabUrl', () => {
     assert.equal(isAllowedTabUrl('\tfile:///tmp/test.html'), false);
     assert.equal(isAllowedTabUrl('javascript:alert(1)'), false);
     assert.equal(isAllowedTabUrl('data:text/html,<h1>hi</h1>'), false);
+  });
+});
+
+describe('formatDisplayUrl', () => {
+  it('preserves registrable domain and port when truncating long phishing hostnames and paths', () => {
+    const spoofUrl =
+      'https://accounts.google.com.security.signin.verify.session.check.attacker.example:8443/login/continue';
+    const formatted = formatDisplayUrl(spoofUrl, 72);
+    assert.ok(formatted.length <= 72);
+    assert.ok(formatted.endsWith('attacker.example:8443'), `got: ${formatted}`);
+    assert.ok(formatted.startsWith('…'), `got: ${formatted}`);
+
+    const longPath = 'https://example.com:8080/a/very/long/path/' + 'segment/'.repeat(15);
+    const formattedPath = formatDisplayUrl(longPath, 72);
+    assert.ok(formattedPath.length <= 72);
+    assert.ok(formattedPath.startsWith('example.com:8080/'), `got: ${formattedPath}`);
+    assert.ok(formattedPath.endsWith('…'), `got: ${formattedPath}`);
   });
 });
