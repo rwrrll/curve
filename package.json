@@ -20,7 +20,9 @@
     "test:e2e": "npm run build && node scripts/test-e2e.mjs",
     "build:tests": "node scripts/build.mjs --tests"
   },
-  "dependencies": {},
+  "dependencies": {
+    "tldts": "^7.6.10"
+  },
   "devDependencies": {
     "@types/node": "^22.10.0",
     "electron": "^45.8.2",

@@ -326,6 +326,16 @@ describe('splitDisplayUrlParts', () => {
       domain: 'bank.co.uk',
       path: '/account',
     });
+    assert.deepEqual(splitDisplayUrlParts('https://login.google.com.attacker.com.ar:8443/signin'), {
+      subdomain: 'login.google.com.',
+      domain: 'attacker.com.ar:8443',
+      path: '/signin',
+    });
+    assert.deepEqual(splitDisplayUrlParts('https://accounts.google.com.attacker.github.io/login'), {
+      subdomain: 'accounts.google.com.',
+      domain: 'attacker.github.io',
+      path: '/login',
+    });
     assert.deepEqual(splitDisplayUrlParts('http://localhost:3000/app'), {
       subdomain: '',
       domain: 'localhost:3000',

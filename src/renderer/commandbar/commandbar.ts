@@ -389,22 +389,26 @@ function renderResults(): void {
     const urlParts = rawUrl ? splitDisplayUrlParts(rawUrl) : null;
 
     if (urlParts) {
+      textWrap.classList.add('has-url-line');
+      const urlLine = document.createElement('div');
+      urlLine.className = 'row-url-line';
       if (urlParts.subdomain) {
         const subEl = document.createElement('span');
         subEl.className = 'row-subtitle-sub';
         subEl.textContent = urlParts.subdomain;
-        textWrap.appendChild(subEl);
+        urlLine.appendChild(subEl);
       }
       const domEl = document.createElement('span');
       domEl.className = 'row-subtitle-domain';
       domEl.textContent = urlParts.domain;
-      textWrap.appendChild(domEl);
+      urlLine.appendChild(domEl);
       if (urlParts.path) {
         const pathEl = document.createElement('span');
         pathEl.className = 'row-subtitle-path';
         pathEl.textContent = urlParts.path;
-        textWrap.appendChild(pathEl);
+        urlLine.appendChild(pathEl);
       }
+      textWrap.appendChild(urlLine);
     } else {
       const subtitleEl = document.createElement('span');
       subtitleEl.className = 'row-subtitle';

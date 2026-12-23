@@ -219,12 +219,12 @@ body {
 .result-row {
   position: relative;
   width: 100%;
-  height: 44px;
+  min-height: 44px;
   flex-shrink: 0;
   border: none;
   border-radius: 10px;
   background: transparent;
-  padding: 0 12px 0 13px;
+  padding: 6px 12px 6px 13px;
   display: flex;
   align-items: center;
   gap: 11px;
@@ -349,6 +349,13 @@ body {
   overflow: hidden;
 }
 
+.row-text.has-url-line {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 2px;
+  overflow: visible;
+}
+
 .row-title {
   font-size: 13.5px;
   font-weight: 500;
@@ -359,6 +366,20 @@ body {
   flex: 0 2 auto;
   min-width: 0;
   margin-right: 8px;
+}
+
+.row-text.has-url-line .row-title {
+  margin-right: 0;
+  flex: none;
+}
+
+.row-url-line {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  min-width: 0;
+  max-width: 100%;
+  line-height: 1.35;
 }
 
 .row-subtitle {
@@ -382,15 +403,19 @@ body {
   direction: rtl;
   unicode-bidi: plaintext;
   flex: 0 4 auto;
+  max-width: 40%;
   min-width: 0;
 }
 
 .row-subtitle-domain {
   font-size: 12px;
   font-weight: 500;
-  color: rgba(214, 222, 238, 0.72);
-  white-space: nowrap;
-  flex: 0 0 auto;
+  color: rgba(214, 222, 238, 0.78);
+  white-space: normal;
+  overflow-wrap: anywhere;
+  word-break: break-word;
+  flex: 0 1 auto;
+  max-width: 100%;
 }
 
 .row-subtitle-path {
