@@ -110,6 +110,10 @@ export function setupApplicationMenu(actions: MenuActions): void {
           ? []
           : ([
               {
+                label: 'Check for Updates…',
+                click: () => actions.checkForUpdates(),
+              },
+              {
                 label: 'Make Default Browser…',
                 click: () => actions.makeDefaultBrowser(),
               },
