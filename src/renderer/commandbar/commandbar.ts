@@ -9,6 +9,7 @@ import {
   getMonogram,
   getMonogramColor,
   resolveNavigationInput,
+  splitDisplayUrlParts,
 } from '../../shared/url-utils';
 import {
   type CommandBarSuggestion,
@@ -375,14 +376,44 @@ function renderResults(): void {
         ? entry.title
         : entry.suggestion.title;
 
-    const subtitleEl = document.createElement('span');
-    subtitleEl.className = 'row-subtitle';
-    subtitleEl.textContent =
-      entry.kind === 'navigate' || entry.kind === 'command'
-        ? entry.subtitle
-        : entry.suggestion.subtitle;
+    textWrap.appendChild(titleEl);
 
-    textWrap.append(titleEl, subtitleEl);
+    let rawUrl: string | undefined;
+    if (entry.kind === 'tab') {
+      const rtUrl = currentPayload?.runtime[entry.suggestion.id]?.currentUrl;
+      const item = currentPayload?.workspace.items[entry.suggestion.id];
+      rawUrl = rtUrl || (item?.type === 'tab' ? item.url : undefined);
+    } else if (entry.kind === 'navigate' && entry.navKind === 'url') {
+      rawUrl = entry.resolvedUrl;
+    }
+    const urlParts = rawUrl ? splitDisplayUrlParts(rawUrl) : null;
+
+    if (urlParts) {
+      if (urlParts.subdomain) {
+        const subEl = document.createElement('span');
+        subEl.className = 'row-subtitle-sub';
+        subEl.textContent = urlParts.subdomain;
+        textWrap.appendChild(subEl);
+      }
+      const domEl = document.createElement('span');
+      domEl.className = 'row-subtitle-domain';
+      domEl.textContent = urlParts.domain;
+      textWrap.appendChild(domEl);
+      if (urlParts.path) {
+        const pathEl = document.createElement('span');
+        pathEl.className = 'row-subtitle-path';
+        pathEl.textContent = urlParts.path;
+        textWrap.appendChild(pathEl);
+      }
+    } else {
+      const subtitleEl = document.createElement('span');
+      subtitleEl.className = 'row-subtitle';
+      subtitleEl.textContent =
+        entry.kind === 'navigate' || entry.kind === 'command'
+          ? entry.subtitle
+          : entry.suggestion.subtitle;
+      textWrap.appendChild(subtitleEl);
+    }
 
     const metaWrap = document.createElement('div');
     metaWrap.className = 'row-meta';

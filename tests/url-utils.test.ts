@@ -10,6 +10,7 @@ import {
   getMonogram,
   getMonogramColor,
   resolveNavigationInput,
+  splitDisplayUrlParts,
 } from '../src/shared/url-utils';
 
 describe('resolveNavigationInput', () => {
@@ -305,5 +306,31 @@ describe('formatDisplayUrl', () => {
     assert.ok(formattedPath.length <= 72);
     assert.ok(formattedPath.startsWith('example.com:8080/'), `got: ${formattedPath}`);
     assert.ok(formattedPath.endsWith('…'), `got: ${formattedPath}`);
+  });
+});
+
+describe('splitDisplayUrlParts', () => {
+  it('separates subdomain, registrable domain + port, and path cleanly', () => {
+    assert.deepEqual(
+      splitDisplayUrlParts(
+        'https://accounts.google.com.security.signin.attacker.example:8443/login/continue',
+      ),
+      {
+        subdomain: 'accounts.google.com.security.signin.',
+        domain: 'attacker.example:8443',
+        path: '/login/continue',
+      },
+    );
+    assert.deepEqual(splitDisplayUrlParts('https://sub.bank.co.uk/account'), {
+      subdomain: 'sub.',
+      domain: 'bank.co.uk',
+      path: '/account',
+    });
+    assert.deepEqual(splitDisplayUrlParts('http://localhost:3000/app'), {
+      subdomain: '',
+      domain: 'localhost:3000',
+      path: '/app',
+    });
+    assert.equal(splitDisplayUrlParts('about:blank'), null);
   });
 });

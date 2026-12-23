@@ -346,7 +346,6 @@ body {
   min-width: 0;
   display: flex;
   align-items: baseline;
-  gap: 8px;
   overflow: hidden;
 }
 
@@ -357,8 +356,9 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex-shrink: 1;
+  flex: 0 2 auto;
   min-width: 0;
+  margin-right: 8px;
 }
 
 .row-subtitle {
@@ -368,12 +368,50 @@ body {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  flex-shrink: 2;
+  flex: 0 3 auto;
   min-width: 0;
 }
 
-.result-row.selected .row-subtitle {
+.row-subtitle-sub {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(194, 202, 220, 0.44);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  direction: rtl;
+  unicode-bidi: plaintext;
+  flex: 0 4 auto;
+  min-width: 0;
+}
+
+.row-subtitle-domain {
+  font-size: 12px;
+  font-weight: 500;
+  color: rgba(214, 222, 238, 0.72);
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.row-subtitle-path {
+  font-size: 12px;
+  font-weight: 400;
+  color: rgba(194, 202, 220, 0.44);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 5 auto;
+  min-width: 0;
+}
+
+.result-row.selected .row-subtitle,
+.result-row.selected .row-subtitle-sub,
+.result-row.selected .row-subtitle-path {
   color: rgba(208, 216, 232, 0.66);
+}
+
+.result-row.selected .row-subtitle-domain {
+  color: rgba(232, 238, 250, 0.88);
 }
 
 /* Row Right Meta */

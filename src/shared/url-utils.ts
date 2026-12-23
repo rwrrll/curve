@@ -111,6 +111,74 @@ function isDomainInput(input: string): boolean {
   return tld !== undefined && TLD_RE.test(tld);
 }
 
+const TWO_PART_PUBLIC_SUFFIXES: Record<string, true> = {
+  'co.uk': true,
+  'org.uk': true,
+  'gov.uk': true,
+  'ac.uk': true,
+  'com.au': true,
+  'net.au': true,
+  'org.au': true,
+  'co.nz': true,
+  'co.jp': true,
+  'ne.jp': true,
+  'or.jp': true,
+  'com.br': true,
+  'com.mx': true,
+  'com.cn': true,
+  'com.hk': true,
+  'com.sg': true,
+  'com.tw': true,
+  'co.in': true,
+  'co.za': true,
+  'co.kr': true,
+};
+
+export interface DisplayUrlParts {
+  subdomain: string;
+  domain: string;
+  path: string;
+}
+
+/**
+ * Splits an http(s) URL into subdomain prefix, registrable domain (+ port), and path
+ * so UI surfaces can reserve guaranteed space for the registrable domain + port while
+ * truncating subdomains and paths independently.
+ */
+export function splitDisplayUrlParts(rawUrl: string): DisplayUrlParts | null {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if ((parsed.protocol !== 'http:' && parsed.protocol !== 'https:') || !parsed.hostname) {
+      return null;
+    }
+    const host = parsed.hostname.replace(/^www\./i, '');
+    const port = parsed.port ? `:${parsed.port}` : '';
+    const path = parsed.pathname === '/' ? '' : parsed.pathname.replace(/\/+$/, '');
+
+    // IPv4, IPv6, or single-label host (e.g. localhost) has no subdomain split
+    const isIp = /^(\d{1,3}\.){3}\d{1,3}$/.test(host) || host.includes(':');
+    const labels = host.split('.').filter(Boolean);
+    if (isIp || labels.length <= 2) {
+      return { subdomain: '', domain: `${host}${port}`, path };
+    }
+
+    const lastTwo = `${labels[labels.length - 2]}.${labels[labels.length - 1]}`.toLowerCase();
+    const registrableCount = TWO_PART_PUBLIC_SUFFIXES[lastTwo] && labels.length >= 3 ? 3 : 2;
+    const subLabels = labels.slice(0, labels.length - registrableCount);
+    const regLabels = labels.slice(labels.length - registrableCount);
+
+    return {
+      subdomain: subLabels.length > 0 ? `${subLabels.join('.')}.` : '',
+      domain: `${regLabels.join('.')}${port}`,
+      path,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function formatDisplayUrl(rawUrl: string, maxLength = 72): string {
   const trimmed = rawUrl.trim();
   if (!trimmed) return '';
