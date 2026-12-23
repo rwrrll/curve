@@ -198,6 +198,84 @@ function renderModal(payload: ModalOpenPayload): void {
     return;
   }
 
+  if (payload.kind === 'http-auth') {
+    modalTitle.textContent = payload.isProxy ? 'Proxy Authentication' : 'Sign In';
+
+    const context = document.createElement('div');
+    context.className = 'modal-auth-context';
+
+    const originRow = document.createElement('div');
+    originRow.className = 'modal-auth-origin';
+    const prefix = document.createElement('span');
+    prefix.className = 'modal-auth-prefix';
+    prefix.textContent = payload.isProxy ? 'Proxy ' : `${payload.protocol}//`;
+    originRow.appendChild(prefix);
+
+    if (payload.subdomain) {
+      const subSpan = document.createElement('span');
+      subSpan.className = 'modal-auth-sub';
+      subSpan.textContent = payload.subdomain;
+      originRow.appendChild(subSpan);
+    }
+
+    const domainSpan = document.createElement('span');
+    domainSpan.className = 'modal-auth-domain';
+    domainSpan.textContent = payload.domain;
+    originRow.appendChild(domainSpan);
+    context.appendChild(originRow);
+
+    if (payload.realm) {
+      const realmEl = document.createElement('div');
+      realmEl.className = 'modal-auth-realm';
+      realmEl.textContent = `Realm: ${payload.realm}`;
+      context.appendChild(realmEl);
+    }
+
+    if (payload.insecure) {
+      const warnEl = document.createElement('div');
+      warnEl.className = 'modal-auth-warning';
+      warnEl.textContent = 'Connection is not private (HTTP). Credentials will be sent unencrypted.';
+      context.appendChild(warnEl);
+    }
+
+    const userField = document.createElement('div');
+    userField.className = 'modal-field';
+    const userLabel = document.createElement('label');
+    userLabel.className = 'modal-label';
+    userLabel.textContent = 'Username';
+    const userInput = document.createElement('input');
+    userInput.type = 'text';
+    userInput.id = 'auth-username';
+    userInput.className = 'modal-input';
+    userInput.autocomplete = 'username';
+    userField.append(userLabel, userInput);
+
+    const passField = document.createElement('div');
+    passField.className = 'modal-field';
+    const passLabel = document.createElement('label');
+    passLabel.className = 'modal-label';
+    passLabel.textContent = 'Password';
+    const passInput = document.createElement('input');
+    passInput.type = 'password';
+    passInput.id = 'auth-password';
+    passInput.className = 'modal-input';
+    passInput.autocomplete = 'current-password';
+    passField.append(passLabel, passInput);
+
+    form.append(context, userField, passField, createFooter('Sign In'));
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      const username = userInput.value;
+      const password = passInput.value;
+      passInput.value = '';
+      void window.arcModal.submit({ kind: 'http-auth', username, password });
+    });
+
+    modalBody.appendChild(form);
+    window.requestAnimationFrame(() => userInput.focus());
+    return;
+  }
+
   modalTitle.textContent = 'Rename Tab';
   const field = document.createElement('div');
   field.className = 'modal-field';

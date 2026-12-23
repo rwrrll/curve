@@ -172,6 +172,12 @@ export class ViewManager {
    * Navigates history only when `sender` is the currently active tab's WebContents.
    * Prevents background tabs from navigating an unrelated foreground tab.
    */
+  isActiveTabWebContents(webContentsId: number): boolean {
+    if (!this.activeTabId) return false;
+    const activeWc = this.getLiveWebContents(this.activeTabId);
+    return Boolean(activeWc && activeWc.id === webContentsId);
+  }
+
   navigateHistoryForActiveSender(sender: WebContents, direction: 'back' | 'forward'): boolean {
     if (!this.activeTabId) return false;
     const activeWc = this.getLiveWebContents(this.activeTabId);

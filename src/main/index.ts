@@ -22,6 +22,7 @@ import {
   type ClosedTabEntry,
 } from '../shared/closed-tabs';
 import { matchShortcut } from '../shared/shortcuts';
+import { formatHttpAuthPrompt } from '../shared/http-auth';
 import { formatWindowTitle, isAllowedTabUrl } from '../shared/url-utils';
 import { installSessionPermissionHandlers, type PermissionController } from './permissions';
 import { isAuthorizedIpcEvent, registerTrustedUiView } from './ipc-auth';
@@ -79,7 +80,36 @@ let downloadsOverlay: DownloadsOverlayController | null = null;
 let downloadManager: DownloadManager | null = null;
 let permissionController: PermissionController | null = null;
 let pendingModalResolve: ((result: ModalResult | null) => void) | null = null;
+let activeModalKind: ModalOpenPayload['kind'] | null = null;
+let loginPromptQueue: Promise<void> = Promise.resolve();
 let lastFindQuery = '';
+
+function dismissActiveModal(): void {
+  modalOverlay?.close();
+  activeModalKind = null;
+  if (pendingModalResolve) {
+    const resolve = pendingModalResolve;
+    pendingModalResolve = null;
+    resolve(null);
+  }
+}
+
+function openOverlayModal(payload: ModalOpenPayload): Promise<ModalResult | null> {
+  if (!modalOverlay) return Promise.resolve(null);
+  if (pendingModalResolve) {
+    pendingModalResolve(null);
+    pendingModalResolve = null;
+  }
+  const overlay = modalOverlay;
+  activeModalKind = payload.kind;
+  return new Promise<ModalResult | null>((resolve) => {
+    pendingModalResolve = (result) => {
+      activeModalKind = null;
+      resolve(result);
+    };
+    overlay.open(payload);
+  });
+}
 let findTabId: string | null = null;
 const pendingExternalUrls: string[] = [];
 let toastSeq = 0;
@@ -159,6 +189,9 @@ function syncWindowTitle(): void {
 function syncActiveView(): void {
   if (!state || !viewManager) return;
   linkPreview?.hide();
+  if (activeModalKind === 'http-auth' && modalOverlay?.isOpen()) {
+    dismissActiveModal();
+  }
   if (commandBar?.isOpen()) {
     commandBar.close();
   }
@@ -1054,16 +1087,7 @@ function registerIpcHandlers(): void {
   );
 
   ipcMain.handle(IPC.OPEN_MODAL, (_ev, payload: ModalOpenPayload): Promise<ModalResult | null> => {
-    if (!modalOverlay) return Promise.resolve(null);
-    if (pendingModalResolve) {
-      pendingModalResolve(null);
-      pendingModalResolve = null;
-    }
-    const overlay = modalOverlay;
-    return new Promise<ModalResult | null>((resolve) => {
-      pendingModalResolve = resolve;
-      overlay.open(payload);
-    });
+    return openOverlayModal(payload);
   });
 
   ipcMain.handle(IPC.MODAL_SUBMIT, (_ev, result: ModalResult): void => {
@@ -1500,6 +1524,87 @@ function bootstrap(): void {
   app.on('open-url', (event, url) => {
     event.preventDefault();
     openExternalUrlInTab(url);
+  });
+
+  app.on('login', (event, senderContents, details, authInfo, callback) => {
+    event.preventDefault();
+
+    let settled = false;
+    const finish = (username?: string, password?: string): void => {
+      if (settled) return;
+      settled = true;
+      if (username !== undefined) {
+        callback(username, password);
+      } else {
+        callback();
+      }
+    };
+
+    const isActiveTabSender = Boolean(
+      senderContents && viewManager?.isActiveTabWebContents(senderContents.id),
+    );
+
+    if (!authInfo.isProxy && !isActiveTabSender) {
+      finish();
+      return;
+    }
+
+    if (!mainWindow || mainWindow.isDestroyed() || !modalOverlay) {
+      finish();
+      return;
+    }
+
+    const promptInfo = formatHttpAuthPrompt({
+      url: details.url,
+      isProxy: authInfo.isProxy,
+      host: authInfo.host,
+      port: authInfo.port,
+      realm: authInfo.realm,
+      scheme: authInfo.scheme,
+    });
+
+    loginPromptQueue = loginPromptQueue
+      .catch(() => {})
+      .then(async () => {
+        if (
+          settled ||
+          (senderContents && senderContents.isDestroyed()) ||
+          !mainWindow ||
+          mainWindow.isDestroyed()
+        ) {
+          finish();
+          return;
+        }
+        if (
+          !authInfo.isProxy &&
+          (!senderContents || !viewManager?.isActiveTabWebContents(senderContents.id))
+        ) {
+          finish();
+          return;
+        }
+
+        const onDestroyed = () => {
+          dismissActiveModal();
+          finish();
+        };
+        senderContents?.once('destroyed', onDestroyed);
+
+        try {
+          const result = await openOverlayModal({
+            kind: 'http-auth',
+            ...promptInfo,
+          });
+          if (result && result.kind === 'http-auth') {
+            finish(result.username, result.password);
+          } else {
+            finish();
+          }
+        } finally {
+          if (senderContents && !senderContents.isDestroyed()) {
+            senderContents.removeListener('destroyed', onDestroyed);
+          }
+        }
+      });
   });
 
   app.on('window-all-closed', () => {

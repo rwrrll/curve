@@ -77,6 +77,20 @@ async function evalInTarget(target, expression) {
 async function main() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-e2e-'));
   const server = http.createServer((req, res) => {
+    if (req.url === '/protected') {
+      const expected = `Basic ${Buffer.from('alice:secret123').toString('base64')}`;
+      if (req.headers.authorization !== expected) {
+        res.writeHead(401, {
+          'WWW-Authenticate': 'Basic realm="Curve Test Realm"',
+          'Content-Type': 'text/plain; charset=utf-8',
+        });
+        res.end('Unauthorized');
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end('<!doctype html><title>Protected OK</title><body><h1>Authenticated as alice</h1></body>');
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     if (req.url === '/fav') {
       res.end('<!doctype html><title>Favorite One</title><body><h1>Favorite One</h1></body>');
@@ -88,6 +102,7 @@ async function main() {
   const { port } = server.address();
   const favPageUrl = `http://127.0.0.1:${port}/fav`;
   const tabPageUrl = `http://127.0.0.1:${port}/find`;
+  const protectedPageUrl = `http://127.0.0.1:${port}/protected`;
 
   // Seed a clean workspace with 1 favorite + 1 active unpinned tab
   const workspace = {
@@ -229,6 +244,45 @@ async function main() {
       windowsVirtualKeyCode: 27,
     });
     console.log('✓ 5. Cmd+J opened Downloads history overlay and Esc closed it');
+
+    // 6. HTTP Basic Auth challenge prompts in overlay modal and loads page after sign-in
+    await sleep(200);
+    await evalInTarget(favTarget, `window.location.href = ${JSON.stringify(protectedPageUrl)}`);
+    const authModal = await waitForTarget((t) => t.url.includes('modal/index.html'), 'HTTP auth modal');
+    const authDeadline = Date.now() + 6_000;
+    while (Date.now() < authDeadline) {
+      const hasInput = await evalInTarget(authModal, `Boolean(document.getElementById('auth-username'))`);
+      if (hasInput) break;
+      await sleep(100);
+    }
+    const authHeading = await evalInTarget(
+      authModal,
+      `document.getElementById('modal-title')?.textContent?.trim() || ''`,
+    );
+    assert.equal(authHeading, 'Sign In');
+    await evalInTarget(
+      authModal,
+      `(() => {
+        const u = document.getElementById('auth-username');
+        const p = document.getElementById('auth-password');
+        u.value = 'alice';
+        p.value = 'secret123';
+        document.querySelector('form.modal-form')?.requestSubmit();
+      })()`,
+    );
+    const authPageDeadline = Date.now() + 8_000;
+    let bodyText = '';
+    while (Date.now() < authPageDeadline) {
+      const targets = await getTargets();
+      const t = targets.find((x) => x.url === protectedPageUrl);
+      if (t) {
+        bodyText = (await evalInTarget(t, `document.body?.textContent?.trim() || ''`)) || '';
+        if (bodyText.includes('Authenticated as alice')) break;
+      }
+      await sleep(150);
+    }
+    assert.equal(bodyText, 'Authenticated as alice');
+    console.log('✓ 6. HTTP Basic Auth prompted in overlay modal and authenticated cleanly');
 
     console.log('\nAll E2E regression tests passed!');
   } finally {

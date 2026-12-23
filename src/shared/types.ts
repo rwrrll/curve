@@ -260,6 +260,16 @@ export type ModalOpenPayload =
   | {
       kind: 'rename-tab';
       currentTitle: string;
+    }
+  | {
+      kind: 'http-auth';
+      isProxy: boolean;
+      scheme: string;
+      protocol: string;
+      subdomain: string;
+      domain: string;
+      realm: string;
+      insecure: boolean;
     };
 
 export type ModalResult =
@@ -268,7 +278,8 @@ export type ModalResult =
   | { kind: 'space'; action: 'delete' }
   | { kind: 'folder'; title: string }
   | { kind: 'tab-in-folder'; rawInput: string }
-  | { kind: 'rename-tab'; title: string };
+  | { kind: 'rename-tab'; title: string }
+  | { kind: 'http-auth'; username: string; password: string };
 
 export interface ModalBridge {
   onOpen(cb: (payload: ModalOpenPayload) => void): () => void;
