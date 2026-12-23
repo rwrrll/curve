@@ -1,5 +1,5 @@
 pkgname=curve-bin
-pkgver=0.1.6
+pkgver=0.1.7
 pkgrel=1
 pkgdesc='Minimal Chromium browser with Spaces, vertical tabs, folders, and Ctrl+T command bar'
 arch=('x86_64' 'aarch64')
