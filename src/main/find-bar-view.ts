@@ -20,6 +20,11 @@ export class FindBarController {
     this.htmlPath = htmlPath;
   }
 
+  warm(): void {
+    if (this.win.isDestroyed()) return;
+    this.ensureView();
+  }
+
   open(anchorBounds: Rectangle, initialQuery = ''): void {
     if (this.win.isDestroyed()) return;
 

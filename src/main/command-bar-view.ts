@@ -17,6 +17,11 @@ export class CommandBarController {
     this.htmlPath = htmlPath;
   }
 
+  warm(): void {
+    if (this.win.isDestroyed()) return;
+    this.ensureView();
+  }
+
   open(payload: CommandBarOpenPayload): void {
     if (this.win.isDestroyed()) return;
 

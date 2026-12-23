@@ -9,6 +9,7 @@ import {
   importArcFromFile,
   parseArcSidebar,
   writeWorkspaceAtomic,
+  writeWorkspaceAtomicAsync,
 } from '../src/shared/arc-importer';
 
 function makeTab(
@@ -442,7 +443,7 @@ describe('file helpers and atomic persistence', () => {
     }
   });
 
-  it('imports from disk and writes workspace atomically', () => {
+  it('imports from disk and writes workspace atomically', async () => {
     const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-importer-'));
     try {
       const sourcePath = path.join(tmpDir, 'StorableSidebar.json');
@@ -487,6 +488,16 @@ describe('file helpers and atomic persistence', () => {
 
       const entries = fs.readdirSync(path.dirname(destPath));
       assert.deepEqual(entries, ['workspace.json']);
+
+      const asyncDest = path.join(tmpDir, 'async-nested', 'workspace.json');
+      await writeWorkspaceAtomicAsync(asyncDest, state);
+      const asyncWritten = JSON.parse(fs.readFileSync(asyncDest, 'utf8')) as typeof state;
+      assert.deepEqual(asyncWritten, state);
+      assert.deepEqual(fs.readdirSync(path.dirname(asyncDest)), ['workspace.json']);
+      if (process.platform !== 'win32') {
+        assert.equal(fs.statSync(asyncDest).mode & 0o777, 0o600);
+        assert.equal(fs.statSync(path.dirname(asyncDest)).mode & 0o777, 0o700);
+      }
     } finally {
       fs.rmSync(tmpDir, { recursive: true, force: true });
     }

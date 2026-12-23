@@ -3,6 +3,7 @@ import { clearTimeout, setTimeout } from 'node:timers';
 import {
   getDefaultWorkspacePath,
   writeWorkspaceAtomic,
+  writeWorkspaceAtomicAsync,
 } from '../shared/arc-importer';
 import type { ArcMigrationSummary, SidebarItem, Space, WorkspaceState } from '../shared/types';
 import { DEFAULT_SEARCH_ENGINE } from '../shared/url-utils';
@@ -119,6 +120,8 @@ export class WorkspaceStore {
   private readonly filePath: string;
   private debounceTimer: NodeJS.Timeout | null = null;
   private pendingState: WorkspaceState | null = null;
+  private writeInFlight = false;
+  private saveGeneration = 0;
 
   constructor(filePath?: string) {
     this.filePath = filePath ?? getDefaultWorkspacePath();
@@ -149,6 +152,7 @@ export class WorkspaceStore {
 
   saveDebounced(state: WorkspaceState, delayMs = 250): void {
     this.pendingState = state;
+    this.saveGeneration += 1;
     if (this.debounceTimer !== null) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;
@@ -157,19 +161,34 @@ export class WorkspaceStore {
     const waitMs = Number.isFinite(delayMs) && delayMs > 0 ? delayMs : 0;
     this.debounceTimer = setTimeout(() => {
       this.debounceTimer = null;
-      const latest = this.pendingState;
-      this.pendingState = null;
-      if (latest !== null) {
-        try {
-          writeWorkspaceAtomic(this.filePath, latest);
-        } catch (err) {
-          console.error('[WorkspaceStore] Failed to save workspace:', err);
-        }
-      }
+      void this.flushAsync();
     }, waitMs);
   }
 
+  private async flushAsync(): Promise<void> {
+    if (this.writeInFlight) return;
+    this.writeInFlight = true;
+    try {
+      while (this.pendingState !== null) {
+        const latest = this.pendingState;
+        const gen = this.saveGeneration;
+        this.pendingState = null;
+        try {
+          await writeWorkspaceAtomicAsync(this.filePath, latest);
+        } catch (err) {
+          console.error('[WorkspaceStore] Failed to save workspace:', err);
+        }
+        if (this.saveGeneration !== gen && this.debounceTimer !== null) {
+          break;
+        }
+      }
+    } finally {
+      this.writeInFlight = false;
+    }
+  }
+
   saveSync(state: WorkspaceState): void {
+    this.saveGeneration += 1;
     if (this.debounceTimer !== null) {
       clearTimeout(this.debounceTimer);
       this.debounceTimer = null;

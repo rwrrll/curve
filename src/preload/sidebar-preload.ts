@@ -10,6 +10,7 @@ import {
   type ModalResult,
   type NativeContextMenuItem,
   type SidebarBridge,
+  type TabRuntimeState,
 } from '../shared/types';
 
 const api: SidebarBridge = {
@@ -22,6 +23,16 @@ const api: SidebarBridge = {
     ipcRenderer.on(IPC.STATE_UPDATE, listener);
     return () => {
       ipcRenderer.removeListener(IPC.STATE_UPDATE, listener);
+    };
+  },
+
+  onRuntimeUpdate: (cb: (runtime: Record<string, TabRuntimeState>) => void): (() => void) => {
+    const listener = (_event: IpcRendererEvent, runtime: Record<string, TabRuntimeState>) => {
+      cb(runtime);
+    };
+    ipcRenderer.on(IPC.RUNTIME_UPDATE, listener);
+    return () => {
+      ipcRenderer.removeListener(IPC.RUNTIME_UPDATE, listener);
     };
   },
 

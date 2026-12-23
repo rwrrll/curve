@@ -120,6 +120,8 @@ let migrationPromptOpen = false;
 let pendingStorageMigration: { copiedDirs: string[]; backupDir: string } | null = null;
 let omarchyThemeWatcher: OmarchyThemeWatcher | null = null;
 let currentSystemTheme: SystemTheme | null = null;
+let runtimeBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
+let warmOverlaysTimer: ReturnType<typeof setTimeout> | null = null;
 
 function applySystemNativeTheme(theme: SystemTheme | null): void {
   nativeTheme.themeSource = theme ? theme.mode : 'system';
@@ -139,7 +141,20 @@ function getTabItem(ws: WorkspaceState, tabId: string | null): TabItem | null {
   return item?.type === 'tab' ? item : null;
 }
 
+function scheduleRuntimeBroadcast(): void {
+  if (runtimeBroadcastTimer !== null) return;
+  runtimeBroadcastTimer = setTimeout(() => {
+    runtimeBroadcastTimer = null;
+    if (!mainWindow || mainWindow.isDestroyed() || !viewManager) return;
+    mainWindow.webContents.send(IPC.RUNTIME_UPDATE, viewManager.getRuntimeMap());
+  }, 32);
+}
+
 function sendSnapshot(): void {
+  if (runtimeBroadcastTimer !== null) {
+    clearTimeout(runtimeBroadcastTimer);
+    runtimeBroadcastTimer = null;
+  }
   if (!state || !mainWindow || mainWindow.isDestroyed()) return;
   const activeSpaceId = state.activeSpaceId;
   const surface =
@@ -1273,7 +1288,7 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     },
     onRuntimeChange: () => {
       syncWindowTitle();
-      sendSnapshot();
+      scheduleRuntimeBroadcast();
     },
     onOpenNewTab: (url, activate) => {
       if (!state) return;
@@ -1428,9 +1443,26 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     setTimeout(() => {
       void promptArcMigration({ automatic: true });
     }, 400);
+    if (warmOverlaysTimer !== null) {
+      clearTimeout(warmOverlaysTimer);
+    }
+    warmOverlaysTimer = setTimeout(() => {
+      warmOverlaysTimer = null;
+      if (win.isDestroyed()) return;
+      if (commandBar === cb) cb.warm();
+      if (findBar === fb) fb.warm();
+    }, 1500);
   });
 
   win.on('closed', () => {
+    if (warmOverlaysTimer !== null) {
+      clearTimeout(warmOverlaysTimer);
+      warmOverlaysTimer = null;
+    }
+    if (runtimeBroadcastTimer !== null) {
+      clearTimeout(runtimeBroadcastTimer);
+      runtimeBroadcastTimer = null;
+    }
     if (commandBar === cb) {
       cb.destroy();
       commandBar = null;

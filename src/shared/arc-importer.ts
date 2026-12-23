@@ -592,3 +592,20 @@ export function writeWorkspaceAtomic(destPath: string, state: WorkspaceState): v
   fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
   fs.renameSync(tmpPath, destPath);
 }
+
+export async function writeWorkspaceAtomicAsync(destPath: string, state: WorkspaceState): Promise<void> {
+  const dir = path.dirname(destPath);
+  await fs.promises.mkdir(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    try {
+      await fs.promises.chmod(dir, 0o700);
+    } catch {
+      // Ignore chmod failures on filesystems that don't support POSIX modes
+    }
+  }
+  const suffix = crypto.randomBytes(6).toString('hex');
+  const tmpPath = `${destPath}.${process.pid}.${suffix}.tmp`;
+  const payload = `${JSON.stringify(state, null, 2)}\n`;
+  await fs.promises.writeFile(tmpPath, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
+  await fs.promises.rename(tmpPath, destPath);
+}

@@ -495,6 +495,9 @@ function renderFavorites(snapshot: AppSnapshot, activeSpace: Space): void {
     tile.title = host && host !== title ? `${title} — ${host}` : title;
     tile.setAttribute('aria-label', title);
 
+    const favIconKey = rt?.favicon ?? tab.favicon ?? '';
+    tile.dataset.iconKey = favIconKey;
+    tile.dataset.statusKey = rt?.loading ? 'loading' : rt?.loaded && !isActive ? 'loaded' : 'idle';
     tile.appendChild(createTabIconElement(tab, rt));
 
     if (rt?.loading) {
@@ -608,6 +611,7 @@ function createTabRow(
 
   const iconSlot = document.createElement('span');
   iconSlot.className = 'favicon-slot';
+  iconSlot.dataset.iconKey = rt?.favicon ?? tab.favicon ?? '';
   iconSlot.appendChild(createTabIconElement(tab, rt));
   row.appendChild(iconSlot);
 
@@ -623,30 +627,11 @@ function createTabRow(
   if (!isRenaming) {
     const indicators = document.createElement('span');
     indicators.className = 'tab-indicators';
-
-    if (rt?.loading) {
-      const spinner = document.createElement('span');
-      spinner.className = 'tab-spinner';
-      spinner.title = 'Loading';
-      indicators.appendChild(spinner);
-    }
-    if (rt?.audible) {
-      const audio = document.createElement('span');
-      audio.className = 'tab-audible-icon';
-      audio.title = 'Playing audio';
-      audio.appendChild(createSvgIcon(ICON_SPECS.audible.size, ICON_SPECS.audible.paths));
-      indicators.appendChild(audio);
-    }
-    if (rt?.loaded && !isActive && !rt.loading) {
-      const dot = document.createElement('span');
-      dot.className = 'tab-live-dot';
-      dot.title = 'Loaded in background';
-      indicators.appendChild(dot);
-    }
-
-    if (indicators.childElementCount > 0) {
-      row.appendChild(indicators);
-    }
+    const indicatorKey = `${Boolean(rt?.loading)}:${Boolean(rt?.audible)}:${Boolean(rt?.loaded && !isActive && !rt.loading)}`;
+    indicators.dataset.indicatorKey = indicatorKey;
+    populateTabIndicators(indicators, rt, isActive);
+    indicators.hidden = indicators.childElementCount === 0;
+    row.appendChild(indicators);
 
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
@@ -930,6 +915,104 @@ function renderEmptyStage(snapshot: AppSnapshot, activeSpace: Space): void {
   els.emptySpaceTitle.textContent = activeSpace.title;
   const shortcut = snapshot.platform === 'darwin' ? '⌘T' : 'Ctrl+T';
   els.emptyShortcutHint.textContent = `Press ${shortcut} to search or enter a URL`;
+}
+
+function populateTabIndicators(
+  indicators: HTMLElement,
+  rt: TabRuntimeState | undefined,
+  isActive: boolean,
+): void {
+  indicators.replaceChildren();
+  if (rt?.loading) {
+    const spinner = document.createElement('span');
+    spinner.className = 'tab-spinner';
+    spinner.title = 'Loading';
+    indicators.appendChild(spinner);
+  }
+  if (rt?.audible) {
+    const audio = document.createElement('span');
+    audio.className = 'tab-audible-icon';
+    audio.title = 'Playing audio';
+    audio.appendChild(createSvgIcon(ICON_SPECS.audible.size, ICON_SPECS.audible.paths));
+    indicators.appendChild(audio);
+  }
+  if (rt?.loaded && !isActive && !rt.loading) {
+    const dot = document.createElement('span');
+    dot.className = 'tab-live-dot';
+    dot.title = 'Loaded in background';
+    indicators.appendChild(dot);
+  }
+}
+
+function patchRuntimeInPlace(runtime: Record<string, TabRuntimeState>): void {
+  if (!currentSnapshot) return;
+  currentSnapshot = { ...currentSnapshot, runtime };
+  renderTopNavAndUrl(currentSnapshot);
+
+  const { workspace } = currentSnapshot;
+  const activeTabId = workspace.activeTabId;
+
+  const tabRows = document.querySelectorAll<HTMLElement>('.tab-row[data-item-id]');
+  for (const row of tabRows) {
+    const tabId = row.dataset.itemId;
+    if (!tabId) continue;
+    const item = workspace.items[tabId];
+    if (!item || item.type !== 'tab') continue;
+    const rt = runtime[tabId];
+    const isActive = activeTabId === tabId;
+
+    const iconSlot = row.querySelector<HTMLElement>('.favicon-slot');
+    const nextIconKey = rt?.favicon ?? item.favicon ?? '';
+    if (iconSlot && iconSlot.dataset.iconKey !== nextIconKey) {
+      iconSlot.dataset.iconKey = nextIconKey;
+      iconSlot.replaceChildren(createTabIconElement(item, rt));
+    }
+
+    const indicators = row.querySelector<HTMLElement>('.tab-indicators');
+    if (indicators) {
+      const nextKey = `${Boolean(rt?.loading)}:${Boolean(rt?.audible)}:${Boolean(rt?.loaded && !isActive && !rt.loading)}`;
+      if (indicators.dataset.indicatorKey !== nextKey) {
+        indicators.dataset.indicatorKey = nextKey;
+        populateTabIndicators(indicators, rt, isActive);
+        indicators.hidden = indicators.childElementCount === 0;
+      }
+    }
+  }
+
+  const favTiles = els.favoritesGrid.querySelectorAll<HTMLElement>('.favorite-tile[data-item-id]');
+  for (const tile of favTiles) {
+    const tabId = tile.dataset.itemId;
+    if (!tabId) continue;
+    const item = workspace.items[tabId];
+    if (!item || item.type !== 'tab') continue;
+    const rt = runtime[tabId];
+    const isActive = activeTabId === tabId;
+
+    const nextIconKey = rt?.favicon ?? item.favicon ?? '';
+    if (tile.dataset.iconKey !== nextIconKey) {
+      tile.dataset.iconKey = nextIconKey;
+      const oldIcon = tile.querySelector('.favicon-img, .monogram-badge');
+      if (oldIcon) {
+        oldIcon.replaceWith(createTabIconElement(item, rt));
+      }
+    }
+
+    const nextStatusKey = rt?.loading ? 'loading' : rt?.loaded && !isActive ? 'loaded' : 'idle';
+    if (tile.dataset.statusKey !== nextStatusKey) {
+      tile.dataset.statusKey = nextStatusKey;
+      tile.querySelector('.favorite-loading-ring')?.remove();
+      tile.querySelector('.favorite-status-dot')?.remove();
+      if (nextStatusKey === 'loading') {
+        const ring = document.createElement('span');
+        ring.className = 'favorite-loading-ring';
+        tile.appendChild(ring);
+      } else if (nextStatusKey === 'loaded') {
+        const dot = document.createElement('span');
+        dot.className = 'favorite-status-dot';
+        tile.appendChild(dot);
+      }
+    }
+  }
 }
 
 function render(snapshot: AppSnapshot, forceTabs = false): void {
@@ -1469,6 +1552,10 @@ async function init(): Promise<void> {
 
   window.arcSidebar.onStateUpdate((snapshot) => {
     render(snapshot);
+  });
+
+  window.arcSidebar.onRuntimeUpdate((runtime) => {
+    patchRuntimeInPlace(runtime);
   });
 
   window.arcSidebar.onToast((toast) => {

@@ -9,6 +9,12 @@ import {
   type WebContents,
 } from 'electron';
 import { matchShortcut, type ShortcutEvent } from '../shared/shortcuts';
+import {
+  DEFAULT_IDLE_SLEEP_MS,
+  DEFAULT_MAX_LIVE_VIEWS,
+  IDLE_SWEEP_INTERVAL_MS,
+  pickEvictionCandidates,
+} from '../shared/tab-eviction';
 import { isAllowedTabUrl } from '../shared/url-utils';
 import type { FindResultPayload, TabItem, TabRuntimeState } from '../shared/types';
 
@@ -33,7 +39,6 @@ export interface ViewManagerCallbacks {
   onTargetUrlChange?: (tabId: string, url: string) => void;
 }
 
-const DEFAULT_MAX_LIVE_VIEWS = 24;
 const VIEW_BORDER_RADIUS = 10;
 const VIEW_BACKGROUND_COLOR = '#ffffff';
 
@@ -42,22 +47,32 @@ export class ViewManager {
   private readonly callbacks: ViewManagerCallbacks;
   private readonly views = new Map<string, WebContentsView>();
   private readonly runtime = new Map<string, TabRuntimeState>();
+  private readonly lastActiveAt = new Map<string, number>();
   private lruOrder: string[] = [];
   private activeTabId: string | null = null;
   private mountedView: WebContentsView | null = null;
   private layout: ViewLayout = { sidebarWidth: 244, sidebarCollapsed: false, frameInset: 8 };
   private readonly maxLiveViews: number;
+  private readonly idleSleepMs: number;
   private readonly tabPreloadPath?: string;
+  private idleSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     win: BrowserWindow,
     callbacks: ViewManagerCallbacks,
-    options?: { maxLiveViews?: number; tabPreloadPath?: string }
+    options?: { maxLiveViews?: number; idleSleepMs?: number; tabPreloadPath?: string }
   ) {
     this.win = win;
     this.callbacks = callbacks;
     this.maxLiveViews = Math.max(1, options?.maxLiveViews ?? DEFAULT_MAX_LIVE_VIEWS);
+    this.idleSleepMs = options?.idleSleepMs ?? DEFAULT_IDLE_SLEEP_MS;
     this.tabPreloadPath = options?.tabPreloadPath;
+    if (this.idleSleepMs > 0) {
+      this.idleSweepTimer = setInterval(() => {
+        this.sweepIdleTabs();
+      }, IDLE_SWEEP_INTERVAL_MS);
+      this.idleSweepTimer.unref();
+    }
   }
 
   setLayout(layout: ViewLayout): void {
@@ -69,6 +84,10 @@ export class ViewManager {
 
   activateTab(tab: TabItem): void {
     if (this.win.isDestroyed()) return;
+
+    if (this.activeTabId && this.activeTabId !== tab.id) {
+      this.lastActiveAt.set(this.activeTabId, Date.now());
+    }
 
     const view = this.getOrCreateView(tab);
     this.touchLru(tab.id);
@@ -90,6 +109,9 @@ export class ViewManager {
   }
 
   deactivateCurrentView(): void {
+    if (this.activeTabId) {
+      this.lastActiveAt.set(this.activeTabId, Date.now());
+    }
     if (this.mountedView && !this.win.isDestroyed()) {
       this.win.contentView.removeChildView(this.mountedView);
     }
@@ -260,6 +282,11 @@ export class ViewManager {
   }
 
   destroyAll(): void {
+    if (this.idleSweepTimer) {
+      clearInterval(this.idleSweepTimer);
+      this.idleSweepTimer = null;
+    }
+
     if (this.mountedView && !this.win.isDestroyed()) {
       this.win.contentView.removeChildView(this.mountedView);
     }
@@ -272,6 +299,7 @@ export class ViewManager {
 
     this.views.clear();
     this.runtime.clear();
+    this.lastActiveAt.clear();
     this.lruOrder = [];
     this.mountedView = null;
     this.activeTabId = null;
@@ -309,6 +337,7 @@ export class ViewManager {
         nodeIntegration: false,
         sandbox: true,
         spellcheck: true,
+        backgroundThrottling: true,
       },
     });
     view.setBorderRadius(VIEW_BORDER_RADIUS);
@@ -622,13 +651,44 @@ export class ViewManager {
       this.lruOrder.splice(idx, 1);
     }
     this.lruOrder.push(tabId);
+    this.lastActiveAt.set(tabId, Date.now());
   }
 
   private evictIfNeeded(protectedTabId: string): void {
-    while (this.views.size > this.maxLiveViews) {
-      const victimId = this.lruOrder.find((id) => id !== protectedTabId && id !== this.activeTabId);
-      if (!victimId) break;
+    const victims = pickEvictionCandidates({
+      lruOrder: this.lruOrder,
+      lastActiveAt: this.lastActiveAt,
+      runtime: this.runtime,
+      maxLiveViews: this.maxLiveViews,
+      activeTabId: this.activeTabId,
+      protectedTabId,
+      now: Date.now(),
+      idleSleepMs: this.idleSleepMs,
+    });
+    for (const victimId of victims) {
       this.disposeTab(victimId);
+    }
+  }
+
+  private sweepIdleTabs(): void {
+    if (this.win.isDestroyed() || this.views.size === 0) return;
+    const victims = pickEvictionCandidates({
+      lruOrder: this.lruOrder,
+      lastActiveAt: this.lastActiveAt,
+      runtime: this.runtime,
+      maxLiveViews: this.maxLiveViews,
+      activeTabId: this.activeTabId,
+      now: Date.now(),
+      idleSleepMs: this.idleSleepMs,
+    });
+    let changed = false;
+    for (const victimId of victims) {
+      if (this.disposeTab(victimId)) {
+        changed = true;
+      }
+    }
+    if (changed) {
+      this.callbacks.onRuntimeChange();
     }
   }
 
@@ -636,6 +696,7 @@ export class ViewManager {
     const view = this.views.get(tabId);
     const hadRuntime = this.runtime.delete(tabId);
     this.views.delete(tabId);
+    this.lastActiveAt.delete(tabId);
 
     const lruIdx = this.lruOrder.indexOf(tabId);
     if (lruIdx !== -1) {

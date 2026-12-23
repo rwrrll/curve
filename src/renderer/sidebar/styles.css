@@ -728,6 +728,10 @@ body.theme-light .favorite-tile {
   flex-shrink: 0;
 }
 
+.tab-indicators[hidden] {
+  display: none;
+}
+
 .tab-spinner {
   width: 11px;
   height: 11px;

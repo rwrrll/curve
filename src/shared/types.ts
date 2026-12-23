@@ -164,6 +164,7 @@ export interface ArcDetectionInfo {
 export const IPC = {
   // Main -> Sidebar Renderer
   STATE_UPDATE: 'arc:state-update',
+  RUNTIME_UPDATE: 'arc:runtime-update',
   TOAST: 'arc:toast',
 
   // Sidebar Renderer -> Main
@@ -304,6 +305,7 @@ export interface FindBarBridge {
 export interface SidebarBridge {
   getSnapshot(): Promise<AppSnapshot>;
   onStateUpdate(cb: (snapshot: AppSnapshot) => void): () => void;
+  onRuntimeUpdate(cb: (runtime: Record<string, TabRuntimeState>) => void): () => void;
   onToast(cb: (toast: { id: number; message: string }) => void): () => void;
 
   activateTab(tabId: string): Promise<void>;
