@@ -212,7 +212,7 @@ describe('getMonogramColor', () => {
 });
 
 describe('extractExternalUrlsFromArgv', () => {
-  it('extracts http, https, and file URLs while skipping binary, entry path, and flags', () => {
+  it('extracts http and https URLs while rejecting file://, binary, entry path, and flags', () => {
     assert.deepEqual(
       extractExternalUrlsFromArgv([
         '/opt/curve/curve',
@@ -225,7 +225,6 @@ describe('extractExternalUrlsFromArgv', () => {
       [
         'https://omarchy.org/docs',
         'http://localhost:3000/callback?code=123',
-        'file:///home/user/report.html',
       ],
     );
   });

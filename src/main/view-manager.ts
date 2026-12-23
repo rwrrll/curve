@@ -9,6 +9,7 @@ import {
   type WebContents,
 } from 'electron';
 import { matchShortcut, type ShortcutEvent } from '../shared/shortcuts';
+import { isAllowedTabUrl } from '../shared/url-utils';
 import type { FindResultPayload, TabItem, TabRuntimeState } from '../shared/types';
 
 export type { ShortcutEvent };
@@ -94,6 +95,7 @@ export class ViewManager {
   }
 
   navigateTab(tabId: string, url: string, fallbackTab?: TabItem): void {
+    if (!isAllowedTabUrl(url)) return;
     const existing = this.views.get(tabId);
     if (existing && !existing.webContents.isDestroyed()) {
       const state = this.runtime.get(tabId);
@@ -150,6 +152,25 @@ export class ViewManager {
     if (wc && wc.navigationHistory.canGoForward()) {
       wc.navigationHistory.goForward();
     }
+  }
+
+  /**
+   * Navigates history only when `sender` is the currently active tab's WebContents.
+   * Prevents background tabs from navigating an unrelated foreground tab.
+   */
+  navigateHistoryForActiveSender(sender: WebContents, direction: 'back' | 'forward'): boolean {
+    if (!this.activeTabId) return false;
+    const activeWc = this.getLiveWebContents(this.activeTabId);
+    if (!activeWc || activeWc.id !== sender.id) return false;
+    if (direction === 'back' && activeWc.navigationHistory.canGoBack()) {
+      activeWc.navigationHistory.goBack();
+      return true;
+    }
+    if (direction === 'forward' && activeWc.navigationHistory.canGoForward()) {
+      activeWc.navigationHistory.goForward();
+      return true;
+    }
+    return false;
   }
 
   reload(tabId: string, ignoreCache = false): void {
@@ -289,7 +310,7 @@ export class ViewManager {
     this.runtime.set(tab.id, state);
     this.wireWebContents(tab.id, view);
 
-    if (tab.url) {
+    if (tab.url && isAllowedTabUrl(tab.url)) {
       void view.webContents.loadURL(tab.url).catch(() => {});
     }
 
@@ -406,8 +427,14 @@ export class ViewManager {
       }
     });
 
+    wc.on('will-navigate', (event, url) => {
+      if (!isAllowedTabUrl(url)) {
+        event.preventDefault();
+      }
+    });
+
     wc.setWindowOpenHandler(({ url, disposition }) => {
-      if (url) {
+      if (url && isAllowedTabUrl(url)) {
         this.callbacks.onOpenNewTab(url, disposition !== 'background-tab');
       }
       return { action: 'deny' };

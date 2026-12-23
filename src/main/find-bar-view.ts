@@ -91,7 +91,7 @@ export class FindBarController {
         preload: this.preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
-        sandbox: false,
+        sandbox: true,
       },
     });
     view.setBackgroundColor('#00000000');

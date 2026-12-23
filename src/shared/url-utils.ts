@@ -215,7 +215,14 @@ export function getMonogramColor(seed: string): string {
   return MONOGRAM_PALETTE[index] ?? MONOGRAM_PALETTE[0];
 }
 
-const EXTERNAL_URL_RE = /^(?:https?|file):\/\/\S+$/i;
+const EXTERNAL_URL_RE = /^https?:\/\/\S+$/i;
+
+export function isAllowedTabUrl(rawUrl: string): boolean {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return false;
+  if (/^file:/i.test(trimmed)) return false;
+  return true;
+}
 
 export function extractExternalUrlsFromArgv(argv: readonly string[]): string[] {
   const urls: string[] = [];

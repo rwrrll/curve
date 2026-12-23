@@ -23,6 +23,7 @@ import {
 } from '../shared/closed-tabs';
 import { matchShortcut } from '../shared/shortcuts';
 import { formatWindowTitle } from '../shared/url-utils';
+import { installSessionPermissionHandlers } from './permissions';
 import {
   IPC,
   type AppSnapshot,
@@ -382,7 +383,7 @@ function switchSpaceDelta(delta: -1 | 1): void {
 
 function openExternalUrlInTab(rawUrl: string): void {
   const trimmed = rawUrl.trim();
-  if (!/^(?:https?|file):\/\//i.test(trimmed)) return;
+  if (!/^https?:\/\//i.test(trimmed)) return;
 
   if (!state || !mainWindow || mainWindow.isDestroyed()) {
     pendingExternalUrls.push(trimmed);
@@ -771,9 +772,30 @@ function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
   return matchShortcut(input);
 }
 
+const RENDERER_ROOT_PREFIX = `file://${path.resolve(__dirname, '../renderer')}/`;
+
+function isPrivilegedUiSender(sender: Electron.WebContents): boolean {
+  if (mainWindow && !mainWindow.isDestroyed() && sender.id === mainWindow.webContents.id) {
+    return true;
+  }
+  return sender.getURL().startsWith(RENDERER_ROOT_PREFIX);
+}
+
 function registerIpcHandlers(): void {
   if (ipcRegistered) return;
   ipcRegistered = true;
+
+  // Enforce sender authorization on every privileged ipcMain.handle channel registered below
+  const rawHandle = ipcMain.handle.bind(ipcMain);
+  const authorizedHandle: typeof ipcMain.handle = (channel, listener) => {
+    rawHandle(channel, (event, ...args) => {
+      if (!isPrivilegedUiSender(event.sender)) {
+        throw new Error(`Unauthorized IPC sender for ${channel}`);
+      }
+      return listener(event, ...args);
+    });
+  };
+  ipcMain.handle = authorizedHandle;
 
   ipcMain.handle(IPC.GET_SNAPSHOT, (): AppSnapshot => {
     if (!state) {
@@ -1105,12 +1127,9 @@ function registerIpcHandlers(): void {
     downloadManager?.clearFinished();
   });
 
-  ipcMain.on(IPC.TAB_SWIPE_NAV, (_event, direction: 'back' | 'forward'): void => {
-    if (direction === 'back') {
-      goBackCurrentTab();
-    } else if (direction === 'forward') {
-      goForwardCurrentTab();
-    }
+  ipcMain.on(IPC.TAB_SWIPE_NAV, (event, direction: 'back' | 'forward'): void => {
+    if (direction !== 'back' && direction !== 'forward') return;
+    viewManager?.navigateHistoryForActiveSender(event.sender, direction);
   });
 
   ipcMain.handle(IPC.CMDBAR_ACTION, (_event, action: CommandBarAction): void => {
@@ -1212,7 +1231,7 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
       preload: path.join(__dirname, '../preload/sidebar-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
-      sandbox: false,
+      sandbox: true,
     },
   });
 
@@ -1610,6 +1629,8 @@ function bootstrap(): void {
       const nextUrl = pendingExternalUrls.shift();
       if (nextUrl) openExternalUrlInTab(nextUrl);
     }
+    installSessionPermissionHandlers(session.defaultSession, () => mainWindow);
+
     initAutoUpdater(() => mainWindow, showToast);
   });
 }

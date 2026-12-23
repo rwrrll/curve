@@ -1,3 +1,4 @@
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -577,9 +578,17 @@ export function importArcFromFile(
 
 export function writeWorkspaceAtomic(destPath: string, state: WorkspaceState): void {
   const dir = path.dirname(destPath);
-  fs.mkdirSync(dir, { recursive: true });
-  const tmpPath = `${destPath}.${process.pid}.tmp`;
+  fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (process.platform !== 'win32') {
+    try {
+      fs.chmodSync(dir, 0o700);
+    } catch {
+      // Ignore chmod failures on filesystems that don't support POSIX modes
+    }
+  }
+  const suffix = crypto.randomBytes(6).toString('hex');
+  const tmpPath = `${destPath}.${process.pid}.${suffix}.tmp`;
   const payload = `${JSON.stringify(state, null, 2)}\n`;
-  fs.writeFileSync(tmpPath, payload, 'utf8');
+  fs.writeFileSync(tmpPath, payload, { encoding: 'utf8', flag: 'wx', mode: 0o600 });
   fs.renameSync(tmpPath, destPath);
 }

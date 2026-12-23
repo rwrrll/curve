@@ -36,7 +36,8 @@ function canAncestorScrollHorizontally(target: EventTarget | null, deltaX: numbe
 window.addEventListener(
   'wheel',
   (event: WheelEvent) => {
-    // Ignore pinch-zoom (ctrlKey) and primarily vertical scrolls
+    // Ignore synthetic/untrusted events, pinch-zoom (ctrlKey), and primarily vertical scrolls
+    if (!event.isTrusted) return;
     if (event.ctrlKey || event.metaKey) return;
     const absX = Math.abs(event.deltaX);
     const absY = Math.abs(event.deltaY);

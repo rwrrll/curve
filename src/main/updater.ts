@@ -141,15 +141,20 @@ async function selfUpdateWritableLinuxInstall(
     }
     const tarBuf = Buffer.from(await tarRes.arrayBuffer());
 
-    if (sha256Url) {
-      const shaRes = await fetch(sha256Url, { redirect: 'follow' });
-      if (shaRes.ok) {
-        const expected = (await shaRes.text()).trim().split(/\s+/)[0]?.toLowerCase();
-        const actual = crypto.createHash('sha256').update(tarBuf).digest('hex').toLowerCase();
-        if (expected && expected !== actual) {
-          throw new Error('Downloaded update checksum verification failed');
-        }
-      }
+    if (!sha256Url) {
+      throw new Error('Release is missing a SHA-256 checksum asset; refusing to install');
+    }
+    const shaRes = await fetch(sha256Url, { redirect: 'follow' });
+    if (!shaRes.ok) {
+      throw new Error(`Failed to download update checksum (${shaRes.status})`);
+    }
+    const expected = (await shaRes.text()).trim().split(/\s+/)[0]?.toLowerCase() ?? '';
+    if (!/^[a-f0-9]{64}$/.test(expected)) {
+      throw new Error('Downloaded update checksum file is empty or malformed');
+    }
+    const actual = crypto.createHash('sha256').update(tarBuf).digest('hex').toLowerCase();
+    if (expected !== actual) {
+      throw new Error('Downloaded update checksum verification failed');
     }
 
     const tarPath = path.join(tmpDir, 'curve.tar.gz');
