@@ -13,7 +13,7 @@ Got locked out of Arc today and don't want an "AI browser" that can pull the plu
 No accounts. No cloud sync lock-in. No AI sidebars. Just your tabs on your machine.
 
 <p align="center">
-  <a href="https://curvebrowser.com/#playground"><strong>Try the interactive 8-step demo at curvebrowser.com</strong></a> · <a href="https://curvebrowser.com/curve-demo.mp4"><strong>Watch the 51s walkthrough video</strong></a>
+  <a href="https://curvebrowser.com/#playground"><strong>Try the interactive 8-step demo at curvebrowser.com</strong></a> · <a href="https://curvebrowser.com/curve-demo.mp4"><strong>Watch the 54s walkthrough video</strong></a>
 </p>
 
 <p align="center">

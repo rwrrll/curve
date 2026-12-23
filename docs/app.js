@@ -1187,18 +1187,26 @@
   const tourCaptionTitleEl = document.getElementById('tour-caption-title');
   const tourCaptionDescEl = document.getElementById('tour-caption-desc');
   const tourShortcutChipEl = document.getElementById('tour-shortcut-chip');
+  const tourShortcutLinuxEl = document.getElementById('tour-shortcut-linux');
   const tourProgressFillEl = document.getElementById('tour-progress-fill');
   const tourPlayBtn = document.getElementById('tour-play-btn');
   const tourPlayIcon = document.getElementById('tour-play-icon');
   const tourPlayLabel = document.getElementById('tour-play-label');
   const keycapHudEl = document.getElementById('demo-keycap-hud');
   const keycapKeysEl = document.getElementById('demo-keycap-keys');
+  const keycapLinuxEl = document.getElementById('demo-keycap-linux');
+  const keycapLinuxColEl = document.getElementById('demo-keycap-linux-col');
+  const keycapSlashEl = document.getElementById('demo-keycap-slash');
   const keycapLabelEl = document.getElementById('demo-keycap-label');
   const chapterCardEl = document.getElementById('demo-chapter-card');
   const chapterKickerEl = document.getElementById('demo-chapter-kicker');
   const chapterHeadlineEl = document.getElementById('demo-chapter-headline');
   const chapterSubEl = document.getElementById('demo-chapter-sub');
-  const chapterKbdEl = document.getElementById('demo-chapter-kbd');
+  const chapterKeysEl = document.getElementById('demo-chapter-keys');
+  const chapterKbdMacEl = document.getElementById('demo-chapter-kbd-mac');
+  const chapterKbdLinuxEl = document.getElementById('demo-chapter-kbd-linux');
+  const chapterLinuxWrapEl = document.getElementById('demo-chapter-linux-wrap');
+  const chapterSlashEl = document.getElementById('demo-chapter-slash');
 
   let tourIndex = 0;
   let tourPlaying = !window.matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -1214,7 +1222,15 @@
     if (chapterKickerEl) chapterKickerEl.textContent = `0${idx + 1} / 0${TOUR_STEPS.length}`;
     if (chapterHeadlineEl) chapterHeadlineEl.textContent = step.headline || step.title;
     if (chapterSubEl) chapterSubEl.textContent = step.desc;
-    if (chapterKbdEl) chapterKbdEl.textContent = step.shortcut;
+    if (chapterKeysEl) {
+      const hasMac = Boolean(step.shortcut);
+      chapterKeysEl.style.display = hasMac ? 'inline-flex' : 'none';
+      if (chapterKbdMacEl) chapterKbdMacEl.textContent = step.shortcut || '';
+      const hasLinux = Boolean(step.linux);
+      if (chapterKbdLinuxEl) chapterKbdLinuxEl.textContent = step.linux || '';
+      if (chapterLinuxWrapEl) chapterLinuxWrapEl.style.display = hasLinux ? 'flex' : 'none';
+      if (chapterSlashEl) chapterSlashEl.style.display = hasLinux ? 'inline' : 'none';
+    }
     chapterCardEl.classList.add('is-visible');
   }
 
@@ -1230,10 +1246,14 @@
     return id;
   }
 
-  function flashKeycap(keys, label, ms = 1750) {
+  function flashKeycap(macKeys, label, ms = 1750, linuxKeys = '') {
     if (!keycapHudEl || !keycapKeysEl || !keycapLabelEl) return;
-    keycapKeysEl.textContent = keys;
+    keycapKeysEl.textContent = macKeys;
     keycapLabelEl.textContent = label;
+    const hasLinux = Boolean(linuxKeys);
+    if (keycapLinuxEl) keycapLinuxEl.textContent = linuxKeys;
+    if (keycapLinuxColEl) keycapLinuxColEl.style.display = hasLinux ? 'flex' : 'none';
+    if (keycapSlashEl) keycapSlashEl.style.display = hasLinux ? 'inline' : 'none';
     keycapHudEl.classList.add('is-visible');
     clearTimeout(keycapTimer);
     keycapTimer = setTimeout(() => keycapHudEl.classList.remove('is-visible'), ms);
@@ -1268,9 +1288,10 @@
 
   const TOUR_STEPS = [
     {
-      title: 'Press ⌘T to search or open a new tab',
+      title: 'Press ⌘T or Ctrl+T to search or open a new tab',
       desc: 'The floating Command Bar opens right over your page — no permanent top address bar eating vertical space.',
       shortcut: '⌘T',
+      linux: 'Ctrl+T',
       duration: 5400,
       run() {
         resetDemoSpaces();
@@ -1284,10 +1305,10 @@
         clearSpotlights();
 
         scheduleTour(() => {
-          flashKeycap('⌘T', 'Open Command Bar', 1700);
+          flashKeycap('⌘T', 'Open Command Bar', 1700, 'Ctrl+T');
           openCmdBar('', { focus: false });
           typeIntoCmdBar('hacker news', 320, 62, () => {
-            flashKeycap('↵', 'Open New Tab', 1100);
+            flashKeycap('↵', 'Open New Tab', 1100, 'Enter');
             SPACES.work.unpinned.unshift({
               id: 'tour-hn',
               letter: 'Y',
@@ -1309,6 +1330,7 @@
       title: 'Open several tabs and read them vertically',
       desc: 'Every open Today tab stacks cleanly down the left rail with full titles — never squished into unreadable favicon slivers.',
       shortcut: '⌘T',
+      linux: 'Ctrl+T',
       duration: 4800,
       run() {
         resetDemoSpaces();
@@ -1357,8 +1379,9 @@
     },
     {
       title: 'Pin tabs — they stay pinned even when closed',
-      desc: 'Pin tabs you live in. Closing a pinned tab with ⌘W unloads it to free RAM and resets it instead of deleting your pin.',
+      desc: 'Pin tabs you live in. Closing a pinned tab with ⌘W or Ctrl+W unloads it to free RAM and resets it instead of deleting your pin.',
       shortcut: '⌘W',
+      linux: 'Ctrl+W',
       duration: 5400,
       run() {
         resetDemoSpaces();
@@ -1383,7 +1406,7 @@
         }, 700);
 
         scheduleTour(() => {
-          flashKeycap('⌘W', 'Unload Pinned Tab', 2000);
+          flashKeycap('⌘W', 'Unload Pinned Tab', 2000, 'Ctrl+W');
           sleepingTabs.add('t3-pr');
           enteringTabs.clear();
           renderDemo();
@@ -1395,7 +1418,8 @@
     {
       title: 'Group pinned tabs into collapsible folders',
       desc: 'Tuck related docs, repos, and dashboards into nested project folders that fold out of your way.',
-      shortcut: 'Click',
+      shortcut: '',
+      linux: '',
       duration: 4800,
       run() {
         resetDemoSpaces();
@@ -1427,7 +1451,8 @@
     {
       title: 'Separate work, personal & projects into Spaces',
       desc: 'Each Space keeps its own pinned tabs, folders, Today scratchpad, and subtle ambient tint.',
-      shortcut: '⌃1–⌃4',
+      shortcut: '⌘⌥←→',
+      linux: 'Ctrl+Alt+←→',
       duration: 5400,
       run() {
         resetDemoSpaces();
@@ -1439,22 +1464,23 @@
         spotlight(document.querySelector('.demo-space-footer'));
 
         scheduleTour(() => {
-          flashKeycap('⌃2', 'Personal Space', 1500);
+          flashKeycap('⌘⌥→', 'Personal Space', 1500, 'Ctrl+Alt+→');
           switchSpace('personal');
           spotlight(document.querySelector('.demo-space-footer'));
         }, 1150);
 
         scheduleTour(() => {
-          flashKeycap('⌃3', 'Lab Space', 1500);
+          flashKeycap('⌘⌥→', 'Lab Space', 1500, 'Ctrl+Alt+→');
           switchSpace('lab');
           spotlight(document.querySelector('.demo-space-footer'));
         }, 2950);
       },
     },
     {
-      title: 'Fuzzy-jump across Spaces with ⌘T',
-      desc: 'Working in Personal and need a doc from Work? Hit ⌘T, type a few letters, and teleport straight there.',
+      title: 'Fuzzy-jump across Spaces with ⌘T / Ctrl+T',
+      desc: 'Working in Personal and need a doc from Work? Hit ⌘T or Ctrl+T, type a few letters, and teleport straight there.',
       shortcut: '⌘T',
+      linux: 'Ctrl+T',
       duration: 5600,
       run() {
         resetDemoSpaces();
@@ -1464,7 +1490,7 @@
         clearSpotlights();
 
         scheduleTour(() => {
-          flashKeycap('⌘T', 'Cross-Space Search', 1700);
+          flashKeycap('⌘T', 'Cross-Space Search', 1700, 'Ctrl+T');
           openCmdBar('', { focus: false });
           typeIntoCmdBar('typescript', 320, 62, () => {
             // Select the Switch Tab match for TypeScript Handbook (in Work Space)
@@ -1474,7 +1500,7 @@
               renderCmdResults();
             }
             scheduleTour(() => {
-              flashKeycap('↵', 'Jump → Work Space', 1500);
+              flashKeycap('↵', 'Jump → Work Space', 1500, 'Enter');
               closeCmdBar();
               activateTab('w-ts');
               showDemoToast('⚡ Jumped from Personal → Work · TypeScript Handbook');
@@ -1486,8 +1512,9 @@
     },
     {
       title: 'Favorites stay pinned across every Space',
-      desc: 'Your top 3×2 icon grid never disappears when you switch Spaces — daily tools stay one click away everywhere.',
-      shortcut: 'Global',
+      desc: 'Your top 3×2 icon grid never disappears when you switch Spaces — daily tools stay one keystroke away everywhere.',
+      shortcut: '⌘1–6',
+      linux: 'Ctrl+1–6',
       duration: 5400,
       run() {
         resetDemoSpaces();
@@ -1499,6 +1526,7 @@
         spotlight(demoFavsEl);
 
         scheduleTour(() => {
+          flashKeycap('⌘1–6', 'Global Favorites', 1700, 'Ctrl+1–6');
           switchSpace('personal', true);
           activeTabId = 'fav-gh';
           renderDemo();
@@ -1516,9 +1544,10 @@
       },
     },
     {
-      title: 'Press ⌘S for 8px minimal focus chrome',
+      title: 'Press ⌘S or Ctrl+S for 8px minimal focus chrome',
       desc: 'Hide the entire sidebar in one keystroke so your webpage breathes inside a clean Space-tinted bezel.',
       shortcut: '⌘S',
+      linux: 'Ctrl+S',
       duration: 5000,
       run() {
         resetDemoSpaces();
@@ -1530,13 +1559,13 @@
         clearSpotlights();
 
         scheduleTour(() => {
-          flashKeycap('⌘S', 'Collapse Sidebar', 2200);
+          flashKeycap('⌘S', 'Collapse Sidebar', 2200, 'Ctrl+S');
           demoWindow?.classList.add('sidebar-collapsed');
           showDemoToast('8px minimal chrome — zero toolbar clutter');
         }, 750);
 
         scheduleTour(() => {
-          flashKeycap('⌘S', 'Restore Sidebar', 1200);
+          flashKeycap('⌘S', 'Restore Sidebar', 1200, 'Ctrl+S');
           demoWindow?.classList.remove('sidebar-collapsed');
         }, 3600);
       },
@@ -1548,7 +1577,13 @@
     if (tourStepBadgeEl) tourStepBadgeEl.textContent = `STEP ${tourIndex + 1} OF ${TOUR_STEPS.length}`;
     if (tourCaptionTitleEl) tourCaptionTitleEl.textContent = step.title;
     if (tourCaptionDescEl) tourCaptionDescEl.textContent = step.desc;
-    if (tourShortcutChipEl) tourShortcutChipEl.textContent = step.shortcut;
+    if (tourShortcutChipEl) {
+      tourShortcutChipEl.textContent = step.shortcut || 'Click';
+    }
+    if (tourShortcutLinuxEl) {
+      tourShortcutLinuxEl.textContent = step.linux || '';
+      tourShortcutLinuxEl.style.display = step.linux ? 'inline-block' : 'none';
+    }
 
     tourStepPills.forEach((pill, i) => {
       const active = i === tourIndex;

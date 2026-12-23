@@ -99,7 +99,7 @@
         <div class="container hero-inner">
           <div class="hero-eyebrow">
             <span class="pulse-dot" aria-hidden="true"></span>
-            <span>Apple-notarized macOS app</span>
+            <span>macOS &amp; Omarchy Linux</span>
             <span class="sep">·</span>
             <span>Zero accounts, zero AI sidebars</span>
           </div>
@@ -111,7 +111,7 @@
 
           <p class="hero-subtitle">
             A minimal Chromium browser with <strong>Spaces</strong>, vertical tabs, nested folders, and
-            <kbd>⌘T</kbd> — plus one-click migration straight out of your local Arc files.
+            <kbd>⌘T</kbd> / <kbd>Ctrl+T</kbd> — plus one-click migration straight out of your local Arc files.
             Your tabs stay on your machine.
           </p>
 
@@ -199,13 +199,16 @@
             <div class="tour-caption-bar">
               <div class="tour-caption-main">
                 <span class="live-badge" id="tour-step-badge">STEP 1 OF 8</span>
-                <strong class="tour-caption-title" id="tour-caption-title">Press ⌘T to search or open a new tab</strong>
+                <strong class="tour-caption-title" id="tour-caption-title">Press ⌘T or Ctrl+T to search or open a new tab</strong>
                 <span class="tour-caption-desc" id="tour-caption-desc">The floating Command Bar opens right over your page — no permanent top address bar eating vertical space.</span>
               </div>
               <div class="tour-caption-right">
-                <kbd class="tour-shortcut-chip" id="tour-shortcut-chip">⌘T</kbd>
+                <span class="tour-shortcut-dual" id="tour-shortcut-dual">
+                  <kbd class="tour-shortcut-chip" id="tour-shortcut-chip">⌘T</kbd>
+                  <kbd class="tour-shortcut-chip tour-shortcut-linux" id="tour-shortcut-linux">Ctrl+T</kbd>
+                </span>
                 <button type="button" class="tour-freeplay-hint" id="trigger-cmdbar-pill" title="Click inside anytime to play freely">
-                  or click freely · <kbd>⌘K</kbd>
+                  or click freely · <kbd>⌘K</kbd> / <kbd>Ctrl+K</kbd>
                 </button>
               </div>
               <div class="tour-progress-track" aria-hidden="true">
@@ -322,18 +325,41 @@
                 </div>
               </div>
 
-              <!-- Smooth Chapter Transition Card (briefly introduces each feature before demoing it) -->
+              <!-- Warm Paper Chapter Transition Card (visually distinct human guide between chapters) -->
               <div class="demo-chapter-card" id="demo-chapter-card" aria-hidden="true">
-                <div class="demo-chapter-kicker" id="demo-chapter-kicker">01 · COMMAND BAR</div>
-                <h3 class="demo-chapter-headline" id="demo-chapter-headline">Press ⌘T to go anywhere.</h3>
+                <div class="demo-chapter-kicker" id="demo-chapter-kicker">01 / 08</div>
+                <h3 class="demo-chapter-headline" id="demo-chapter-headline">Press ⌘T or Ctrl+T to go anywhere.</h3>
+                <svg class="demo-chapter-swash" width="180" height="12" viewBox="0 0 180 12" aria-hidden="true">
+                  <path d="M4 8 Q60 2 118 7 T176 5" fill="none" stroke="#EA580C" stroke-width="3.5" stroke-linecap="round" />
+                </svg>
                 <p class="demo-chapter-sub" id="demo-chapter-sub">Search or open a new tab right over your page.</p>
-                <kbd class="demo-chapter-kbd" id="demo-chapter-kbd">⌘T</kbd>
+                <div class="demo-chapter-keys" id="demo-chapter-keys">
+                  <span class="demo-phys-wrap">
+                    <kbd class="demo-chapter-kbd" id="demo-chapter-kbd-mac">⌘T</kbd>
+                    <small>macOS</small>
+                  </span>
+                  <span class="demo-keys-slash" id="demo-chapter-slash">/</span>
+                  <span class="demo-phys-wrap" id="demo-chapter-linux-wrap">
+                    <kbd class="demo-chapter-kbd demo-chapter-kbd-linux" id="demo-chapter-kbd-linux">Ctrl+T</kbd>
+                    <small>Linux · Omarchy</small>
+                  </span>
+                </div>
               </div>
 
-              <!-- Keycap Shortcut HUD (animated during Guided Tour) -->
+              <!-- Tactile Paper Keycap HUD (animated during Guided Tour) -->
               <div class="demo-keycap-hud" id="demo-keycap-hud" aria-hidden="true">
-                <kbd id="demo-keycap-keys">⌘T</kbd>
-                <span id="demo-keycap-label">Command Bar</span>
+                <div class="demo-hud-label" id="demo-keycap-label">Command Bar</div>
+                <div class="demo-hud-keys">
+                  <span class="demo-hud-keycol">
+                    <kbd id="demo-keycap-keys">⌘T</kbd>
+                    <small>macOS</small>
+                  </span>
+                  <span class="demo-hud-slash" id="demo-keycap-slash">/</span>
+                  <span class="demo-hud-keycol" id="demo-keycap-linux-col">
+                    <kbd class="hud-kbd-linux" id="demo-keycap-linux">Ctrl+T</kbd>
+                    <small>Linux</small>
+                  </span>
+                </div>
               </div>
 
               <!-- In-browser Toast -->
@@ -523,8 +549,8 @@
               <div class="bento-eyebrow">Full Focus</div>
               <h3>8px minimal chrome on all four sides.</h3>
               <p>
-                Hit <kbd>⌘S</kbd> and the entire sidebar glides away, leaving your webpage floating in a
-                clean 8px Space-tinted bezel.
+                Hit <kbd>⌘S</kbd> / <kbd>Ctrl+S</kbd> and the entire sidebar glides away, leaving your
+                webpage floating in a clean 8px Space-tinted bezel.
               </p>
               <button type="button" class="btn btn-ghost btn-sm" id="bento-toggle-sidebar-btn">
                 Try collapsing the demo sidebar above ↑
@@ -533,17 +559,17 @@
 
             <!-- Bento 4: Keyboard-First Shortcuts -->
             <article class="bento-card bento-wide">
-              <div class="bento-eyebrow">Keyboard First</div>
+              <div class="bento-eyebrow">Keyboard First · macOS &amp; Omarchy Linux</div>
               <h3>Every Arc shortcut you already have in your fingers.</h3>
               <div class="shortcut-grid">
-                <div class="shortcut-item"><kbd>⌘T</kbd><span>Command Bar / Switch Tab</span></div>
-                <div class="shortcut-item"><kbd>⌘L</kbd><span>Edit Current URL</span></div>
-                <div class="shortcut-item"><kbd>⌘S</kbd><span>Toggle Sidebar</span></div>
-                <div class="shortcut-item"><kbd>⌘W</kbd><span>Close / Unload Pinned</span></div>
-                <div class="shortcut-item"><kbd>⌘⇧C</kbd><span>Copy Current URL</span></div>
-                <div class="shortcut-item"><kbd>⌃1–9</kbd><span>Jump to Space 1–9</span></div>
-                <div class="shortcut-item"><kbd>⌘⌥←/→</kbd><span>Prev / Next Space</span></div>
-                <div class="shortcut-item"><kbd>⌘⇧W</kbd><span>Remove Pinned Tab</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘T</kbd><kbd class="kbd-linux">Ctrl+T</kbd></span><span>Command Bar / Switch Tab</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘L</kbd><kbd class="kbd-linux">Ctrl+L</kbd></span><span>Edit Current URL</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘S</kbd><kbd class="kbd-linux">Ctrl+S</kbd></span><span>Toggle Sidebar</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘W</kbd><kbd class="kbd-linux">Ctrl+W</kbd></span><span>Close / Unload Pinned</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⇧⌘C</kbd><kbd class="kbd-linux">Ctrl+Shift+C</kbd></span><span>Copy Current URL</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘1–6</kbd><kbd class="kbd-linux">Ctrl+1–6</kbd></span><span>Jump to Favorite 1–6</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⌘⌥←→</kbd><kbd class="kbd-linux">Ctrl+Alt+←→</kbd></span><span>Prev / Next Space</span></div>
+                <div class="shortcut-item"><span class="kbd-pair"><kbd>⇧⌘W</kbd><kbd class="kbd-linux">Ctrl+Shift+W</kbd></span><span>Remove Pinned Tab</span></div>
               </div>
             </article>
 
@@ -602,19 +628,19 @@
         <div class="container">
           <div class="section-head">
             <span class="section-kicker">Real Pixels</span>
-            <h2>The actual app, running on macOS.</h2>
-            <p>A 51-second guided walkthrough of Curve on macOS — or inspect full-resolution screenshots.</p>
+            <h2>The actual app, up close.</h2>
+            <p>A 54-second zoomed &amp; annotated walkthrough of Curve with macOS and Linux shortcuts — or inspect full-resolution screenshots.</p>
           </div>
 
           <div class="shot-switcher" role="tablist">
             <button type="button" class="shot-tab is-active" data-shot="video" role="tab" aria-selected="true">
-              ▶ 51s Walkthrough Video
+              ▶ 54s Walkthrough Video
             </button>
             <button type="button" class="shot-tab" data-shot="workspace" role="tab" aria-selected="false">
               Spaces, Folders &amp; Vertical Tabs
             </button>
             <button type="button" class="shot-tab" data-shot="commandbar" role="tab" aria-selected="false">
-              Floating ⌘T Command Bar
+              Floating ⌘T / Ctrl+T Bar
             </button>
           </div>
 
