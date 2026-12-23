@@ -2,14 +2,15 @@
   'use strict';
 
   const REPO = 'rwrrll/curve';
-  const RELEASE_CACHE_KEY = 'curve_latest_release_v1';
+  const RELEASE_CACHE_KEY = 'curve_latest_release_v2';
   const RELEASE_CACHE_TTL_MS = 10 * 60 * 1000;
 
   let currentRelease = {
-    version: 'v0.1.2',
-    dmgUrl: 'https://github.com/rwrrll/curve/releases/download/v0.1.2/Curve-0.1.2-mac-arm64.dmg',
+    version: 'v0.1.6',
+    macVersion: 'v0.1.5',
+    dmgUrl: 'https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.dmg',
     dmgSizeMb: 112,
-    zipUrl: 'https://github.com/rwrrll/curve/releases/download/v0.1.2/Curve-0.1.2-mac-arm64.zip',
+    zipUrl: 'https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.zip',
     releaseUrl: 'https://github.com/rwrrll/curve/releases/latest',
   };
 
@@ -113,7 +114,7 @@
       el.textContent = currentRelease.version;
     });
     document.querySelectorAll('.js-dmg-meta').forEach((el) => {
-      el.textContent = `Apple Silicon · Notarized .dmg · ${currentRelease.version} · ${currentRelease.dmgSizeMb} MB`;
+      el.textContent = `Apple Silicon · Notarized .dmg · ${currentRelease.macVersion} · ${currentRelease.dmgSizeMb} MB`;
     });
   }
 
@@ -132,25 +133,42 @@
     }
 
     try {
-      const res = await fetch(`https://api.github.com/repos/${REPO}/releases/latest`, {
+      const res = await fetch(`https://api.github.com/repos/${REPO}/releases?per_page=10`, {
         headers: { Accept: 'application/vnd.github+json' },
       });
       if (!res.ok) return;
-      const json = await res.json();
-      const assets = Array.isArray(json.assets) ? json.assets : [];
-      const dmg =
-        assets.find((a) => /mac-arm64\.dmg$/i.test(a.name)) ||
-        assets.find((a) => /\.dmg$/i.test(a.name));
-      const zip =
-        assets.find((a) => /mac-arm64\.zip$/i.test(a.name)) ||
-        assets.find((a) => /\.zip$/i.test(a.name));
+      const releases = await res.json();
+      if (!Array.isArray(releases) || releases.length === 0) return;
+
+      const latest = releases.find((r) => !r.draft && !r.prerelease) || releases[0];
+      let dmg = null;
+      let zip = null;
+      let macRelease = null;
+
+      for (const rel of releases) {
+        if (rel.draft || rel.prerelease) continue;
+        const assets = Array.isArray(rel.assets) ? rel.assets : [];
+        const foundDmg =
+          assets.find((a) => /mac-arm64\.dmg$/i.test(a.name)) ||
+          assets.find((a) => /\.dmg$/i.test(a.name));
+        const foundZip =
+          assets.find((a) => /mac-arm64\.zip$/i.test(a.name)) ||
+          assets.find((a) => /\.zip$/i.test(a.name));
+        if (foundDmg || foundZip) {
+          dmg = foundDmg;
+          zip = foundZip;
+          macRelease = rel;
+          break;
+        }
+      }
 
       const data = {
-        version: json.tag_name || currentRelease.version,
+        version: latest?.tag_name || currentRelease.version,
+        macVersion: macRelease?.tag_name || currentRelease.macVersion,
         dmgUrl: dmg?.browser_download_url || currentRelease.dmgUrl,
         dmgSizeMb: dmg?.size ? Math.round(dmg.size / (1024 * 1024)) : currentRelease.dmgSizeMb,
         zipUrl: zip?.browser_download_url || currentRelease.zipUrl,
-        releaseUrl: json.html_url || currentRelease.releaseUrl,
+        releaseUrl: latest?.html_url || currentRelease.releaseUrl,
       };
       applyReleaseMetadata(data);
       try {

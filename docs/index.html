@@ -55,7 +55,7 @@
         <a class="brand" href="#top" aria-label="Curve home">
           <img class="brand-icon" src="./icon-512.png" alt="" width="34" height="34" />
           <span class="brand-name">Curve</span>
-          <span class="version-pill js-version-badge">v0.1.2</span>
+          <span class="version-pill js-version-badge">v0.1.6</span>
         </a>
 
         <nav class="header-nav" aria-label="Primary">
@@ -82,7 +82,7 @@
           </a>
           <a
             class="btn btn-sm btn-primary js-dmg-link"
-            href="https://github.com/rwrrll/curve/releases/download/v0.1.2/Curve-0.1.2-mac-arm64.dmg"
+            href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.dmg"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 2.25v7.5m0 0L4.75 6.5M8 9.75l3.25-3.25M2.75 12.75h10.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -118,7 +118,7 @@
           <div class="hero-cta-group">
             <a
               class="btn btn-xl btn-primary btn-magnetic js-dmg-link"
-              href="https://github.com/rwrrll/curve/releases/download/v0.1.2/Curve-0.1.2-mac-arm64.dmg"
+              href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.dmg"
             >
               <svg class="apple-glyph" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path
@@ -127,7 +127,7 @@
               </svg>
               <span class="cta-label">
                 <strong>Download Curve for macOS</strong>
-                <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.2 · 112 MB</small>
+                <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.5 · 112 MB</small>
               </span>
               <span class="cta-arrow" aria-hidden="true">↓</span>
             </a>
@@ -135,12 +135,12 @@
             <div class="hero-secondary-links">
               <a
                 class="js-zip-link"
-                href="https://github.com/rwrrll/curve/releases/download/v0.1.2/Curve-0.1.2-mac-arm64.zip"
+                href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.zip"
               >
                 Download .zip
               </a>
               <span class="sep">·</span>
-              <a href="#linux">Linux / Build from source</a>
+              <a href="#linux">Install on Linux &amp; Omarchy</a>
               <span class="sep">·</span>
               <a
                 class="quiet-link"
@@ -583,16 +583,17 @@
         </div>
       </section>
 
-      <!-- LINUX / BUILD FROM SOURCE -->
+      <!-- LINUX & OMARCHY -->
       <section class="section linux-section" id="linux">
         <div class="container">
           <div class="linux-card">
             <div class="linux-copy">
-              <span class="section-kicker">Linux &amp; Power Users</span>
-              <h2>Runs natively on Linux, too.</h2>
+              <span class="section-kicker">Linux &amp; Omarchy</span>
+              <h2>One-line install on Linux.</h2>
               <p>
-                Build from source in 15 seconds on macOS or Linux. Even bring your migrated macOS Spaces
-                along by copying <code>workspace.json</code> to <code>~/.config/curve/workspace.json</code>.
+                On <strong>Omarchy / Arch</strong>, installs a pacman-managed package ready for <code>Super+Space</code>.
+                On any other distro (or with <code>--user</code>), installs to <code>~/.local</code> with no <code>sudo</code>.
+                Bring your macOS Spaces over by copying <code>workspace.json</code> to <code>~/.config/curve/workspace.json</code>.
               </p>
             </div>
 
@@ -602,9 +603,7 @@
                 <span>Terminal</span>
                 <button type="button" class="copy-cmd-btn" id="copy-install-cmd">Copy</button>
               </div>
-              <pre><code id="install-cmd">git clone https://github.com/rwrrll/curve.git &amp;&amp; cd curve
-npm install
-npm start</code></pre>
+              <pre><code id="install-cmd">curl -fsSL https://raw.githubusercontent.com/rwrrll/curve/main/scripts/install-linux.sh | bash</code></pre>
             </div>
           </div>
         </div>
@@ -620,7 +619,7 @@ npm start</code></pre>
             <div class="final-cta-actions">
               <a
                 class="btn btn-xl btn-primary btn-magnetic js-dmg-link"
-                href="https://github.com/rwrrll/curve/releases/download/v0.1.2/Curve-0.1.2-mac-arm64.dmg"
+                href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.dmg"
               >
                 <svg class="apple-glyph" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <path
@@ -629,7 +628,7 @@ npm start</code></pre>
                 </svg>
                 <span class="cta-label">
                   <strong>Download Curve for macOS</strong>
-                  <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.2 · 112 MB</small>
+                  <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.5 · 112 MB</small>
                 </span>
                 <span class="cta-arrow" aria-hidden="true">↓</span>
               </a>
@@ -637,7 +636,7 @@ npm start</code></pre>
             <div class="final-sub-links">
               <a
                 class="js-zip-link"
-                href="https://github.com/rwrrll/curve/releases/download/v0.1.2/Curve-0.1.2-mac-arm64.zip"
+                href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.zip"
               >
                 .zip archive
               </a>
