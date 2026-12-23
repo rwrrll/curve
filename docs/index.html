@@ -82,7 +82,7 @@
           </a>
           <a
             class="btn btn-sm btn-primary js-dmg-link"
-            href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.dmg"
+            href="https://github.com/rwrrll/curve/releases/download/v0.1.12/Curve-0.1.12-mac-arm64.dmg"
           >
             <svg width="14" height="14" viewBox="0 0 16 16" fill="none" aria-hidden="true">
               <path d="M8 2.25v7.5m0 0L4.75 6.5M8 9.75l3.25-3.25M2.75 12.75h10.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
@@ -118,7 +118,7 @@
           <div class="hero-cta-group">
             <a
               class="btn btn-xl btn-primary btn-magnetic js-dmg-link"
-              href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.dmg"
+              href="https://github.com/rwrrll/curve/releases/download/v0.1.12/Curve-0.1.12-mac-arm64.dmg"
             >
               <svg class="apple-glyph" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                 <path
@@ -127,7 +127,7 @@
               </svg>
               <span class="cta-label">
                 <strong>Download Curve for macOS</strong>
-                <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.5 · 112 MB</small>
+                <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.12 · 127 MB</small>
               </span>
               <span class="cta-arrow" aria-hidden="true">↓</span>
             </a>
@@ -135,7 +135,7 @@
             <div class="hero-secondary-links">
               <a
                 class="js-zip-link"
-                href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.zip"
+                href="https://github.com/rwrrll/curve/releases/download/v0.1.12/Curve-0.1.12-mac-arm64.zip"
               >
                 Download .zip
               </a>
@@ -156,29 +156,61 @@
 
         <!-- PLAYABLE MINI CURVE BROWSER -->
         <div class="container playground-wrap" id="playground">
-          <div class="playground-toolbar">
-            <div class="playground-hint">
-              <span class="live-badge">INTERACTIVE DEMO</span>
-              <span>Click tabs, fold folders, switch Spaces, or press</span>
-              <button type="button" class="inline-kbd-btn" id="trigger-cmdbar-pill">
-                <kbd>⌘K</kbd> / <kbd>/</kbd>
-              </button>
-              <span>to open the Command Bar</span>
+          <!-- Guided Walkthrough Step Rail -->
+          <div class="tour-shell" id="tour-shell">
+            <div class="tour-top-row">
+              <div class="tour-steps" id="tour-steps" role="tablist" aria-label="Interactive feature tour">
+                <button type="button" class="tour-step-pill is-active" data-tour-step="0" role="tab" aria-selected="true">
+                  <span class="tour-num">1</span> ⌘T Search
+                </button>
+                <button type="button" class="tour-step-pill" data-tour-step="1" role="tab" aria-selected="false">
+                  <span class="tour-num">2</span> Vertical Tabs
+                </button>
+                <button type="button" class="tour-step-pill" data-tour-step="2" role="tab" aria-selected="false">
+                  <span class="tour-num">3</span> Pin &amp; ⌘W
+                </button>
+                <button type="button" class="tour-step-pill" data-tour-step="3" role="tab" aria-selected="false">
+                  <span class="tour-num">4</span> Folders
+                </button>
+                <button type="button" class="tour-step-pill" data-tour-step="4" role="tab" aria-selected="false">
+                  <span class="tour-num">5</span> Spaces
+                </button>
+                <button type="button" class="tour-step-pill" data-tour-step="5" role="tab" aria-selected="false">
+                  <span class="tour-num">6</span> Cross-Space ⌘T
+                </button>
+                <button type="button" class="tour-step-pill" data-tour-step="6" role="tab" aria-selected="false">
+                  <span class="tour-num">7</span> Favorites
+                </button>
+                <button type="button" class="tour-step-pill" data-tour-step="7" role="tab" aria-selected="false">
+                  <span class="tour-num">8</span> ⌘S Focus
+                </button>
+              </div>
+
+              <div class="tour-controls">
+                <button type="button" class="tour-ctrl-btn" id="tour-prev-btn" title="Previous step" aria-label="Previous step">‹</button>
+                <button type="button" class="tour-play-btn is-playing" id="tour-play-btn" aria-pressed="true">
+                  <span class="tour-play-icon" id="tour-play-icon">⏸</span>
+                  <span id="tour-play-label">Auto-Tour</span>
+                </button>
+                <button type="button" class="tour-ctrl-btn" id="tour-next-btn" title="Next step" aria-label="Next step">›</button>
+              </div>
             </div>
 
-            <div class="space-tint-pills" role="group" aria-label="Switch Space theme">
-              <button type="button" class="tint-chip is-active" data-switch-space="work">
-                <span class="swatch" style="--c:#6cb9d9"></span> Work
-              </button>
-              <button type="button" class="tint-chip" data-switch-space="personal">
-                <span class="swatch" style="--c:#f29e6b"></span> Personal
-              </button>
-              <button type="button" class="tint-chip" data-switch-space="lab">
-                <span class="swatch" style="--c:#a58bfa"></span> Lab
-              </button>
-              <button type="button" class="tint-chip" data-switch-space="chill">
-                <span class="swatch" style="--c:#5cd6a9"></span> Chill
-              </button>
+            <div class="tour-caption-bar">
+              <div class="tour-caption-main">
+                <span class="live-badge" id="tour-step-badge">STEP 1 OF 8</span>
+                <strong class="tour-caption-title" id="tour-caption-title">Press ⌘T to search or open a new tab</strong>
+                <span class="tour-caption-desc" id="tour-caption-desc">The floating Command Bar opens right over your page — no permanent top address bar eating vertical space.</span>
+              </div>
+              <div class="tour-caption-right">
+                <kbd class="tour-shortcut-chip" id="tour-shortcut-chip">⌘T</kbd>
+                <button type="button" class="tour-freeplay-hint" id="trigger-cmdbar-pill" title="Click inside anytime to play freely">
+                  or click freely · <kbd>⌘K</kbd>
+                </button>
+              </div>
+              <div class="tour-progress-track" aria-hidden="true">
+                <div class="tour-progress-fill" id="tour-progress-fill"></div>
+              </div>
             </div>
           </div>
 
@@ -288,6 +320,12 @@
                     <span><kbd>Esc</kbd> Close</span>
                   </div>
                 </div>
+              </div>
+
+              <!-- Keycap Shortcut HUD (animated during Guided Tour) -->
+              <div class="demo-keycap-hud" id="demo-keycap-hud" aria-hidden="true">
+                <kbd id="demo-keycap-keys">⌘T</kbd>
+                <span id="demo-keycap-label">Command Bar</span>
               </div>
 
               <!-- In-browser Toast -->
@@ -551,17 +589,20 @@
         </div>
       </section>
 
-      <!-- REAL SCREENSHOTS GALLERY -->
+      <!-- REAL APP VIDEO & SCREENSHOTS GALLERY -->
       <section class="section screenshots-section" id="screenshots">
         <div class="container">
           <div class="section-head">
             <span class="section-kicker">Real Pixels</span>
             <h2>The actual app, running on macOS.</h2>
-            <p>Click to inspect full resolution.</p>
+            <p>A 34-second unedited walkthrough of Curve — or inspect full-resolution screenshots.</p>
           </div>
 
           <div class="shot-switcher" role="tablist">
-            <button type="button" class="shot-tab is-active" data-shot="workspace" role="tab" aria-selected="true">
+            <button type="button" class="shot-tab is-active" data-shot="video" role="tab" aria-selected="true">
+              ▶ 34s Walkthrough Video
+            </button>
+            <button type="button" class="shot-tab" data-shot="workspace" role="tab" aria-selected="false">
               Spaces, Folders &amp; Vertical Tabs
             </button>
             <button type="button" class="shot-tab" data-shot="commandbar" role="tab" aria-selected="false">
@@ -569,14 +610,26 @@
             </button>
           </div>
 
-          <figure class="shot-frame" id="shot-frame">
+          <figure class="shot-frame is-video" id="shot-frame">
+            <video
+              id="shot-video"
+              src="./curve-demo.mp4"
+              poster="./curve-demo-poster.png"
+              controls
+              autoplay
+              muted
+              loop
+              playsinline
+              preload="metadata"
+            ></video>
             <img
               id="shot-img"
               src="./screenshot-workspace.png"
               alt="Curve browser showing Spaces, vertical tabs, nested folders, and minimal chrome"
               loading="lazy"
+              hidden
             />
-            <button type="button" class="shot-zoom-badge" id="shot-zoom-btn" aria-label="Zoom screenshot">
+            <button type="button" class="shot-zoom-badge" id="shot-zoom-btn" aria-label="Zoom screenshot" hidden>
               Click to expand ⤢
             </button>
           </figure>
@@ -619,7 +672,7 @@
             <div class="final-cta-actions">
               <a
                 class="btn btn-xl btn-primary btn-magnetic js-dmg-link"
-                href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.dmg"
+                href="https://github.com/rwrrll/curve/releases/download/v0.1.12/Curve-0.1.12-mac-arm64.dmg"
               >
                 <svg class="apple-glyph" width="18" height="18" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
                   <path
@@ -628,7 +681,7 @@
                 </svg>
                 <span class="cta-label">
                   <strong>Download Curve for macOS</strong>
-                  <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.5 · 112 MB</small>
+                  <small class="js-dmg-meta">Apple Silicon · Notarized .dmg · v0.1.12 · 127 MB</small>
                 </span>
                 <span class="cta-arrow" aria-hidden="true">↓</span>
               </a>
@@ -636,7 +689,7 @@
             <div class="final-sub-links">
               <a
                 class="js-zip-link"
-                href="https://github.com/rwrrll/curve/releases/download/v0.1.5/Curve-0.1.5-mac-arm64.zip"
+                href="https://github.com/rwrrll/curve/releases/download/v0.1.12/Curve-0.1.12-mac-arm64.zip"
               >
                 .zip archive
               </a>
