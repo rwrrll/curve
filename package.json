@@ -1,6 +1,6 @@
 {
   "name": "curve",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "Minimal Chromium browser with Spaces, vertical tabs, folders, and Cmd+T command bar — with one-command Arc migration",
   "private": true,
   "main": "dist/main/index.js",
