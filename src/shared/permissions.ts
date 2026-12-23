@@ -35,27 +35,85 @@ export function normalizePermissionOrigin(rawUrl: string | undefined): string | 
   }
 }
 
+export function getPermissionKeys(
+  permission: string,
+  mediaTypes?: readonly string[],
+): string[] {
+  if (permission === 'media') {
+    const hasAudio = Boolean(mediaTypes?.includes('audio'));
+    const hasVideo = Boolean(mediaTypes?.includes('video'));
+    if (hasAudio && hasVideo) return ['media:audio', 'media:video'];
+    if (hasAudio) return ['media:audio'];
+    if (hasVideo) return ['media:video'];
+    // Unspecified media request requires both audio and video consent
+    return ['media:audio', 'media:video'];
+  }
+  return [permission];
+}
+
 export class PermissionPolicyStore {
   private readonly decisions = new Map<string, PermissionDecision>();
 
-  private makeKey(origin: string, permission: string): string {
-    return `${origin}\0${permission}`;
+  private makeKey(origin: string, permKey: string): string {
+    return `${origin}\0${permKey}`;
   }
 
-  getDecision(origin: string | null, permission: string): PermissionDecision | null {
+  getDecision(
+    origin: string | null,
+    permission: string,
+    mediaTypes?: readonly string[],
+  ): PermissionDecision | null {
     if (!origin) return 'deny';
     if (AUTO_ALLOW_PERMISSIONS[permission]) return 'allow';
-    return this.decisions.get(this.makeKey(origin, permission)) ?? null;
+    const keys = getPermissionKeys(permission, mediaTypes);
+    let allAllowed = true;
+    for (const key of keys) {
+      const decision = this.decisions.get(this.makeKey(origin, key));
+      if (decision === 'deny') return 'deny';
+      if (decision !== 'allow') allAllowed = false;
+    }
+    return allAllowed ? 'allow' : null;
   }
 
-  setDecision(origin: string, permission: string, decision: PermissionDecision): void {
-    this.decisions.set(this.makeKey(origin, permission), decision);
+  getPendingKeys(
+    origin: string,
+    permission: string,
+    mediaTypes?: readonly string[],
+  ): string[] {
+    return getPermissionKeys(permission, mediaTypes).filter(
+      (key) => this.decisions.get(this.makeKey(origin, key)) !== 'allow',
+    );
   }
 
-  check(rawOrigin: string | undefined, permission: string): boolean {
+  setDecision(
+    origin: string,
+    permission: string,
+    decision: PermissionDecision,
+    mediaTypes?: readonly string[],
+  ): void {
+    for (const key of getPermissionKeys(permission, mediaTypes)) {
+      this.decisions.set(this.makeKey(origin, key), decision);
+    }
+  }
+
+  setDecisionForKeys(origin: string, keys: readonly string[], decision: PermissionDecision): void {
+    for (const key of keys) {
+      this.decisions.set(this.makeKey(origin, key), decision);
+    }
+  }
+
+  check(
+    rawOrigin: string | undefined,
+    permission: string,
+    mediaType?: string,
+  ): boolean {
     const origin = normalizePermissionOrigin(rawOrigin);
     if (!origin) return false;
-    return this.getDecision(origin, permission) === 'allow';
+    const mediaTypes =
+      permission === 'media' && (mediaType === 'audio' || mediaType === 'video')
+        ? [mediaType]
+        : undefined;
+    return this.getDecision(origin, permission, mediaTypes) === 'allow';
   }
 
   clearOrigin(origin: string): void {

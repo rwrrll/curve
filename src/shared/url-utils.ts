@@ -215,13 +215,23 @@ export function getMonogramColor(seed: string): string {
   return MONOGRAM_PALETTE[index] ?? MONOGRAM_PALETTE[0];
 }
 
-const EXTERNAL_URL_RE = /^https?:\/\/\S+$/i;
+const ALLOWED_TAB_PROTOCOLS: Record<string, true> = {
+  'http:': true,
+  'https:': true,
+};
 
 export function isAllowedTabUrl(rawUrl: string): boolean {
+  // Reject control characters (tabs, CR, LF, NUL) that WHATWG URL parsers strip before scheme checks
+  if (/[\u0000-\u001f\u007f]/.test(rawUrl)) return false;
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
-  if (/^file:/i.test(trimmed)) return false;
-  return true;
+  if (trimmed.toLowerCase() === 'about:blank') return true;
+  try {
+    const parsed = new URL(trimmed);
+    return Boolean(ALLOWED_TAB_PROTOCOLS[parsed.protocol]);
+  } catch {
+    return false;
+  }
 }
 
 export function extractExternalUrlsFromArgv(argv: readonly string[]): string[] {
@@ -239,8 +249,8 @@ export function extractExternalUrlsFromArgv(argv: readonly string[]): string[] {
       continue;
     }
     const trimmed = raw.trim();
-    if (!EXTERNAL_URL_RE.test(trimmed)) continue;
-    if (!isValidUrl(trimmed)) continue;
+    if (/\s/.test(trimmed)) continue;
+    if (!isAllowedTabUrl(trimmed) || trimmed.toLowerCase() === 'about:blank') continue;
     urls.push(trimmed);
   }
 

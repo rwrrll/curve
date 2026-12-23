@@ -13,8 +13,8 @@ export function installSessionPermissionHandlers(
 ): PermissionPolicyStore {
   const inflightPrompts = new Map<string, Promise<boolean>>();
 
-  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin) => {
-    return store.check(requestingOrigin, permission);
+  ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
+    return store.check(requestingOrigin, permission, details?.mediaType);
   });
 
   ses.setPermissionRequestHandler((webContents, permission, callback, details) => {
@@ -25,7 +25,12 @@ export function installSessionPermissionHandlers(
       return;
     }
 
-    const existing = store.getDecision(origin, permission);
+    const mediaTypes =
+      'mediaTypes' in details && Array.isArray(details.mediaTypes)
+        ? details.mediaTypes
+        : undefined;
+
+    const existing = store.getDecision(origin, permission, mediaTypes);
     if (existing !== null) {
       callback(existing === 'allow');
       return;
@@ -37,18 +42,19 @@ export function installSessionPermissionHandlers(
       return;
     }
 
-    const promptKey = `${origin}\0${permission}`;
+    const pendingKeys = store.getPendingKeys(origin, permission, mediaTypes);
+    const promptKey = `${origin}\0${pendingKeys.slice().sort().join(',')}`;
     const existingPrompt = inflightPrompts.get(promptKey);
     if (existingPrompt) {
       void existingPrompt.then((allowed) => callback(allowed));
       return;
     }
 
-    const mediaTypes =
-      'mediaTypes' in details && Array.isArray(details.mediaTypes)
-        ? details.mediaTypes
+    const pendingMediaTypes =
+      permission === 'media'
+        ? pendingKeys.map((k) => k.replace(/^media:/, ''))
         : undefined;
-    const actionText = describePermission(permission, mediaTypes);
+    const actionText = describePermission(permission, pendingMediaTypes);
 
     const promptPromise = (async (): Promise<boolean> => {
       try {
@@ -67,7 +73,7 @@ export function installSessionPermissionHandlers(
             ? await dialog.showMessageBox(win, opts)
             : await dialog.showMessageBox(opts);
         const allowed = res.response === 1;
-        store.setDecision(origin, permission, allowed ? 'allow' : 'deny');
+        store.setDecisionForKeys(origin, pendingKeys, allowed ? 'allow' : 'deny');
         return allowed;
       } catch {
         return false;

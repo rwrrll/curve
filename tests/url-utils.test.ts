@@ -5,6 +5,7 @@ import {
   extractExternalUrlsFromArgv,
   formatWindowTitle,
   getDisplayHost,
+  isAllowedTabUrl,
   getMonogram,
   getMonogramColor,
   resolveNavigationInput,
@@ -271,5 +272,20 @@ describe('formatWindowTitle', () => {
     assert.equal(formatWindowTitle('', 'https://appstoreconnect.apple.com'), 'appstoreconnect.apple.com — Curve');
     assert.equal(formatWindowTitle('Settings', 'about:blank'), 'Settings — Curve');
     assert.equal(formatWindowTitle(undefined, undefined), 'Curve');
+  });
+});
+
+describe('isAllowedTabUrl', () => {
+  it('allows http, https, and about:blank while blocking file:// and control-character bypasses', () => {
+    assert.equal(isAllowedTabUrl('https://example.com/path'), true);
+    assert.equal(isAllowedTabUrl('http://localhost:3000'), true);
+    assert.equal(isAllowedTabUrl('about:blank'), true);
+
+    assert.equal(isAllowedTabUrl('file:///etc/passwd'), false);
+    assert.equal(isAllowedTabUrl('fi\tle:///etc/passwd'), false);
+    assert.equal(isAllowedTabUrl('file\n:///etc/passwd'), false);
+    assert.equal(isAllowedTabUrl('\tfile:///tmp/test.html'), false);
+    assert.equal(isAllowedTabUrl('javascript:alert(1)'), false);
+    assert.equal(isAllowedTabUrl('data:text/html,<h1>hi</h1>'), false);
   });
 });

@@ -22,15 +22,27 @@ describe('PermissionPolicyStore', () => {
     assert.equal(store.check('file:///tmp/test.html', 'fullscreen'), false);
   });
 
-  it('scopes allow/deny decisions strictly to origin and permission', () => {
+  it('scopes allow/deny decisions strictly to origin, permission, and audio vs video mediaTypes', () => {
     const store = new PermissionPolicyStore();
-    store.setDecision('https://meet.example.com', 'media', 'allow');
-    assert.equal(store.check('https://meet.example.com', 'media'), true);
-    assert.equal(store.check('https://meet.example.com', 'geolocation'), false);
-    assert.equal(store.check('https://evil.example.com', 'media'), false);
+    store.setDecision('https://meet.example.com', 'media', 'allow', ['audio']);
 
-    store.setDecision('https://meet.example.com', 'media', 'deny');
-    assert.equal(store.check('https://meet.example.com', 'media'), false);
+    // Audio-only consent must NOT grant camera or combined media
+    assert.equal(store.check('https://meet.example.com', 'media', 'audio'), true);
+    assert.equal(store.check('https://meet.example.com', 'media', 'video'), false);
+    assert.equal(store.getDecision('https://meet.example.com', 'media', ['video']), null);
+    assert.equal(store.getDecision('https://meet.example.com', 'media', ['audio', 'video']), null);
+    assert.deepEqual(store.getPendingKeys('https://meet.example.com', 'media', ['audio', 'video']), ['media:video']);
+
+    assert.equal(store.check('https://meet.example.com', 'geolocation'), false);
+    assert.equal(store.check('https://evil.example.com', 'media', 'audio'), false);
+
+    store.setDecision('https://meet.example.com', 'media', 'allow', ['video']);
+    assert.equal(store.check('https://meet.example.com', 'media', 'video'), true);
+    assert.equal(store.getDecision('https://meet.example.com', 'media', ['audio', 'video']), 'allow');
+
+    store.setDecision('https://meet.example.com', 'media', 'deny', ['audio']);
+    assert.equal(store.check('https://meet.example.com', 'media', 'audio'), false);
+    assert.equal(store.check('https://meet.example.com', 'media', 'video'), true);
   });
 
   it('normalizes origins and rejects non-http(s) schemes', () => {

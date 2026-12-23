@@ -1,6 +1,7 @@
 import { execFile } from 'node:child_process';
 import fs from 'node:fs';
 import path from 'node:path';
+import { pathToFileURL } from 'node:url';
 import {
   app,
   BrowserWindow,
@@ -22,7 +23,7 @@ import {
   type ClosedTabEntry,
 } from '../shared/closed-tabs';
 import { matchShortcut } from '../shared/shortcuts';
-import { formatWindowTitle } from '../shared/url-utils';
+import { formatWindowTitle, isAllowedTabUrl } from '../shared/url-utils';
 import { installSessionPermissionHandlers } from './permissions';
 import {
   IPC,
@@ -383,7 +384,7 @@ function switchSpaceDelta(delta: -1 | 1): void {
 
 function openExternalUrlInTab(rawUrl: string): void {
   const trimmed = rawUrl.trim();
-  if (!/^https?:\/\//i.test(trimmed)) return;
+  if (!isAllowedTabUrl(trimmed) || trimmed.toLowerCase() === 'about:blank') return;
 
   if (!state || !mainWindow || mainWindow.isDestroyed()) {
     pendingExternalUrls.push(trimmed);
@@ -772,24 +773,52 @@ function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
   return matchShortcut(input);
 }
 
-const RENDERER_ROOT_PREFIX = `file://${path.resolve(__dirname, '../renderer')}/`;
+const PRIVILEGED_RENDERER_URLS: Record<string, true> = {
+  [pathToFileURL(path.resolve(__dirname, '../renderer/sidebar/index.html')).href]: true,
+  [pathToFileURL(path.resolve(__dirname, '../renderer/commandbar/index.html')).href]: true,
+  [pathToFileURL(path.resolve(__dirname, '../renderer/findbar/index.html')).href]: true,
+  [pathToFileURL(path.resolve(__dirname, '../renderer/modal/index.html')).href]: true,
+  [pathToFileURL(path.resolve(__dirname, '../renderer/downloads/index.html')).href]: true,
+};
+const SIDEBAR_RENDERER_URL = pathToFileURL(
+  path.resolve(__dirname, '../renderer/sidebar/index.html'),
+).href;
 
-function isPrivilegedUiSender(sender: Electron.WebContents): boolean {
-  if (mainWindow && !mainWindow.isDestroyed() && sender.id === mainWindow.webContents.id) {
-    return true;
+function stripUrlQueryAndHash(rawUrl: string): string {
+  try {
+    const parsed = new URL(rawUrl);
+    parsed.search = '';
+    parsed.hash = '';
+    return parsed.href;
+  } catch {
+    return '';
   }
-  return sender.getURL().startsWith(RENDERER_ROOT_PREFIX);
+}
+
+function isAuthorizedIpcEvent(event: Electron.IpcMainInvokeEvent): boolean {
+  const frame = event.senderFrame;
+  if (!frame || frame !== event.sender.mainFrame) {
+    return false;
+  }
+  const normalizedUrl = stripUrlQueryAndHash(frame.url);
+  if (!PRIVILEGED_RENDERER_URLS[normalizedUrl]) {
+    return false;
+  }
+  if (mainWindow && !mainWindow.isDestroyed() && event.sender.id === mainWindow.webContents.id) {
+    return normalizedUrl === SIDEBAR_RENDERER_URL;
+  }
+  return true;
 }
 
 function registerIpcHandlers(): void {
   if (ipcRegistered) return;
   ipcRegistered = true;
 
-  // Enforce sender authorization on every privileged ipcMain.handle channel registered below
+  // Enforce senderFrame + exact document authorization on every privileged ipcMain.handle channel
   const rawHandle = ipcMain.handle.bind(ipcMain);
   const authorizedHandle: typeof ipcMain.handle = (channel, listener) => {
     rawHandle(channel, (event, ...args) => {
-      if (!isPrivilegedUiSender(event.sender)) {
+      if (!isAuthorizedIpcEvent(event)) {
         throw new Error(`Unauthorized IPC sender for ${channel}`);
       }
       return listener(event, ...args);
@@ -1236,6 +1265,12 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
   });
 
   mainWindow = win;
+  win.webContents.on('will-navigate', (event, url) => {
+    if (stripUrlQueryAndHash(url) !== SIDEBAR_RENDERER_URL) {
+      event.preventDefault();
+    }
+  });
+  win.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
 
   const vm = new ViewManager(win, {
     onTabMetadataUpdate: (tabId, patch) => {
