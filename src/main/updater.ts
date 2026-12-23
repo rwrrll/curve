@@ -111,14 +111,14 @@ function spawnDetached(cmd: string, args: string[]): boolean {
 }
 
 function launchLinuxUpdateTerminal(): boolean {
-  const shellCmd = `${LINUX_INSTALL_CMD}; echo; read -n 1 -s -r -p "Press any key to close..."`;
+  // omarchy-launch-floating-terminal-with-presentation flattens "$@" with `$*`
+  // into `bash -c "omarchy-show-logo; $cmd; ..."` and handles the done prompt.
   if (fs.existsSync('/usr/bin/omarchy-launch-floating-terminal-with-presentation')) {
     return spawnDetached('omarchy-launch-floating-terminal-with-presentation', [
-      'bash',
-      '-lc',
-      shellCmd,
+      LINUX_INSTALL_CMD,
     ]);
   }
+  const shellCmd = `${LINUX_INSTALL_CMD}; echo; read -n 1 -s -r -p "Press any key to close..."`;
   for (const term of ['xdg-terminal-exec', 'x-terminal-emulator']) {
     if (fs.existsSync(`/usr/bin/${term}`)) {
       return spawnDetached(term, ['bash', '-lc', shellCmd]);
