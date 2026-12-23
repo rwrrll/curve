@@ -194,7 +194,7 @@ async function main() {
 
     // 4. Cmd+1 activates Favorite 1
     await sleep(200);
-    await cdpCall(tabTarget.webSocketDebuggerUrl, 'Input.dispatchKeyEvent', {
+    await cdpCall(sidebar.webSocketDebuggerUrl, 'Input.dispatchKeyEvent', {
       type: 'rawKeyDown',
       key: '1',
       code: 'Digit1',
