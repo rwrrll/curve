@@ -21,6 +21,7 @@ import {
   restoreLastClosedTab,
   type ClosedTabEntry,
 } from '../shared/closed-tabs';
+import { TabActivationHistory } from '../shared/tab-history';
 import { matchShortcut } from '../shared/shortcuts';
 import { formatHttpAuthPrompt } from '../shared/http-auth';
 import { formatWindowTitle, isAllowedTabUrl } from '../shared/url-utils';
@@ -219,6 +220,7 @@ function syncActiveView(): void {
   }
   const activeTab = getTabItem(state, state.activeTabId);
   if (activeTab) {
+    tabHistory.record(state.activeSpaceId, activeTab.id);
     viewManager.activateTab(activeTab);
   } else {
     viewManager.deactivateCurrentView();
@@ -290,13 +292,39 @@ function findStep(forward: boolean): void {
 }
 
 let closedTabs: ClosedTabEntry[] = [];
+const tabHistory = new TabActivationHistory();
 
 function closeTabById(tabId: string, forceDelete = false): void {
   if (!state) return;
+  const wasActive = state.activeTabId === tabId;
+  const activeSpaceId = state.activeSpaceId;
   const res = closeTabAndRecord(state, closedTabs, tabId, forceDelete);
   state = res.state;
   closedTabs = res.stack;
+  tabHistory.removeEverywhere(tabId);
   viewManager?.unloadTab(res.unloadedTabId);
+
+  if (wasActive) {
+    const previousTabId = tabHistory.pickPrevious(activeSpaceId, (candidateId) => {
+      if (!state) return false;
+      const item = state.items[candidateId];
+      if (!item || item.type !== 'tab') return false;
+      const loc = ops.findItemLocation(state, candidateId);
+      if (!loc) return false;
+      if (loc.section === 'unpinned') {
+        return loc.spaceId === activeSpaceId;
+      }
+      // Pinned or favorite tabs are only eligible if still loaded (not unloaded)
+      if (loc.section === 'pinned' && loc.spaceId !== activeSpaceId) {
+        return false;
+      }
+      return viewManager ? viewManager.isTabLoaded(candidateId) : false;
+    });
+    if (previousTabId) {
+      state = ops.activateTab(state, previousTabId);
+    }
+  }
+
   syncActiveView();
   broadcastState();
 }
