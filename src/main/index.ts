@@ -57,7 +57,11 @@ import { FindBarController } from './find-bar-view';
 import { LinkPreviewController } from './link-preview-view';
 import { ModalController } from './modal-view';
 import { OmarchyThemeWatcher } from './omarchy-theme';
-import { setupApplicationMenu } from './menu';
+import {
+  setupApplicationMenu,
+  type MenuActions,
+  type MenuWorkspaceSnapshot,
+} from './menu';
 import { WorkspaceStore } from './store';
 import { checkForUpdates, initAutoUpdater } from './updater';
 import { ViewManager, type ShortcutEvent, type ViewLayout } from './view-manager';
@@ -176,6 +180,7 @@ function sendSnapshot(): void {
 }
 
 function broadcastState(persist = true): void {
+  syncApplicationMenu();
   sendSnapshot();
   if (persist && store && state) {
     store.saveDebounced(state);
@@ -293,6 +298,34 @@ function findStep(forward: boolean): void {
 
 let closedTabs: ClosedTabEntry[] = [];
 const tabHistory = new TabActivationHistory();
+let menuActions: MenuActions | null = null;
+let lastMenuSignature = '';
+
+function buildMenuSnapshot(ws: WorkspaceState): MenuWorkspaceSnapshot {
+  return {
+    spaces: ws.spaces.map((space) => ({
+      id: space.id,
+      name: space.title,
+      active: space.id === ws.activeSpaceId,
+    })),
+    favorites: ws.favoriteIds
+      .map((id) => ws.items[id])
+      .filter((item): item is TabItem => item?.type === 'tab')
+      .map((tab) => ({
+        id: tab.id,
+        title: ops.getTabDisplayTitle(tab),
+      })),
+  };
+}
+
+function syncApplicationMenu(): void {
+  if (!state || !menuActions) return;
+  const snapshot = buildMenuSnapshot(state);
+  const signature = JSON.stringify(snapshot);
+  if (signature === lastMenuSignature) return;
+  lastMenuSignature = signature;
+  setupApplicationMenu(menuActions, snapshot);
+}
 
 function closeTabById(tabId: string, forceDelete = false): void {
   if (!state) return;
@@ -1745,7 +1778,7 @@ function bootstrap(): void {
 
     registerIpcHandlers();
 
-    setupApplicationMenu({
+    menuActions = {
       openCommandBar,
       openFindBar,
       findStep,
@@ -1778,7 +1811,8 @@ function bootstrap(): void {
         checkForUpdates(true);
       },
       makeDefaultBrowser,
-    });
+    };
+    syncApplicationMenu();
 
     downloadManager = new DownloadManager(
       () => mainWindow,

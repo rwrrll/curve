@@ -1,6 +1,28 @@
 import { app, Menu, type MenuItemConstructorOptions } from 'electron';
 import type { CommandBarMode } from '../shared/types';
 
+export interface MenuSpaceEntry {
+  id: string;
+  name: string;
+  active: boolean;
+}
+
+export interface MenuFavoriteEntry {
+  id: string;
+  title: string;
+}
+
+export interface MenuWorkspaceSnapshot {
+  spaces: MenuSpaceEntry[];
+  favorites: MenuFavoriteEntry[];
+}
+
+function escapeMenuLabel(label: string): string {
+  const trimmed = label.trim() || 'Untitled';
+  const clipped = trimmed.length > 48 ? `${trimmed.slice(0, 47)}…` : trimmed;
+  return clipped.replace(/&/g, '&&');
+}
+
 export interface MenuActions {
   openCommandBar: (mode: CommandBarMode) => void;
   closeCurrentTab: (forceDelete?: boolean) => void;
@@ -24,24 +46,27 @@ export interface MenuActions {
   toggleDownloads: () => void;
 }
 
-export function setupApplicationMenu(actions: MenuActions): void {
+export function setupApplicationMenu(
+  actions: MenuActions,
+  snapshot?: MenuWorkspaceSnapshot
+): void {
   const isMac = process.platform === 'darwin';
 
-  const favoriteIndexItems: MenuItemConstructorOptions[] = Array.from(
-    { length: 9 },
-    (_, index): MenuItemConstructorOptions => ({
-      label: `Favorite ${index + 1}`,
-      accelerator: `CmdOrCtrl+${index + 1}`,
-      click: () => actions.activateFavoriteByIndex(index),
+  const spaceIndexItems: MenuItemConstructorOptions[] = (snapshot?.spaces ?? []).map(
+    (space, index): MenuItemConstructorOptions => ({
+      label: escapeMenuLabel(space.name),
+      type: 'radio',
+      checked: space.active,
+      ...(index < 9 ? { accelerator: `Ctrl+${index + 1}` } : {}),
+      click: () => actions.switchSpaceByIndex(index),
     })
   );
 
-  const spaceIndexItems: MenuItemConstructorOptions[] = Array.from(
-    { length: 9 },
-    (_, index): MenuItemConstructorOptions => ({
-      label: `Space ${index + 1}`,
-      accelerator: `Ctrl+${index + 1}`,
-      click: () => actions.switchSpaceByIndex(index),
+  const favoriteIndexItems: MenuItemConstructorOptions[] = (snapshot?.favorites ?? []).map(
+    (fav, index): MenuItemConstructorOptions => ({
+      label: escapeMenuLabel(fav.title),
+      ...(index < 9 ? { accelerator: `CmdOrCtrl+${index + 1}` } : {}),
+      click: () => actions.activateFavoriteByIndex(index),
     })
   );
 
@@ -227,10 +252,12 @@ export function setupApplicationMenu(actions: MenuActions): void {
           accelerator: 'CmdOrCtrl+Alt+Right',
           click: () => actions.switchSpaceDelta(1),
         },
-        { type: 'separator' },
-        ...spaceIndexItems,
-        { type: 'separator' },
-        ...favoriteIndexItems,
+        ...(spaceIndexItems.length > 0
+          ? [{ type: 'separator' as const }, ...spaceIndexItems]
+          : []),
+        ...(favoriteIndexItems.length > 0
+          ? [{ type: 'separator' as const }, ...favoriteIndexItems]
+          : []),
       ],
     },
     {
