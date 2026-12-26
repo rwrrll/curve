@@ -1,0 +1,174 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta
+      http-equiv="Content-Security-Policy"
+      content="default-src 'none'; style-src 'self' 'unsafe-inline'; script-src 'self'; img-src 'self' https: http: data:;"
+    />
+    <title>History</title>
+    <link rel="stylesheet" href="./styles.css" />
+  </head>
+  <body>
+    <div id="hist-page" class="hist-page">
+      <div class="hist-top-shell">
+        <div class="hist-container">
+          <header class="hist-header">
+            <div class="hist-header-left">
+              <span class="hist-header-icon" aria-hidden="true">
+                <svg width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="12" cy="12" r="9" />
+                  <polyline points="12 7 12 12 15.5 14" />
+                </svg>
+              </span>
+              <h1 id="hist-title">History</h1>
+              <span id="hist-count" class="hist-count"></span>
+            </div>
+            <div class="hist-header-actions">
+              <button id="btn-open-clear" class="hist-danger-ghost-btn" type="button">
+                Clear History…
+              </button>
+            </div>
+          </header>
+
+          <div class="hist-controls">
+            <div class="hist-search-wrap">
+              <span class="hist-search-icon" aria-hidden="true">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                  <circle cx="11" cy="11" r="7" />
+                  <line x1="20" y1="20" x2="16.2" y2="16.2" />
+                </svg>
+              </span>
+              <input
+                id="hist-search-input"
+                type="text"
+                autocomplete="off"
+                autocorrect="off"
+                autocapitalize="off"
+                spellcheck="false"
+                placeholder="Search history by title or URL…"
+                aria-label="Search history by title or URL"
+              />
+              <button
+                id="btn-clear-search"
+                class="hist-input-clear"
+                type="button"
+                aria-label="Clear search"
+                hidden
+              >
+                ×
+              </button>
+            </div>
+
+            <div class="hist-date-row">
+              <div class="hist-presets" role="group" aria-label="Date range presets">
+                <button type="button" class="hist-preset-btn is-active" data-preset="all">All Time</button>
+                <button type="button" class="hist-preset-btn" data-preset="today">Today</button>
+                <button type="button" class="hist-preset-btn" data-preset="7d">Last 7 Days</button>
+                <button type="button" class="hist-preset-btn" data-preset="30d">Last 30 Days</button>
+                <button type="button" class="hist-preset-btn" data-preset="custom">Other</button>
+              </div>
+
+              <div id="hist-date-inputs" class="hist-date-inputs" aria-label="Custom date range" hidden>
+                <label class="hist-date-field">
+                  <span>From</span>
+                  <input id="hist-date-from" type="date" aria-label="From date" />
+                </label>
+                <label class="hist-date-field">
+                  <span>To</span>
+                  <input id="hist-date-to" type="date" aria-label="To date" />
+                </label>
+                <button id="btn-reset-dates" class="hist-link-btn" type="button" hidden>Reset</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <main class="hist-scroll">
+        <div class="hist-container">
+          <div id="hist-selection-bar" class="hist-selection-bar" hidden>
+            <label class="hist-select-all-label">
+              <input id="hist-select-all" type="checkbox" />
+              <span id="hist-selection-text">Select all</span>
+            </label>
+            <div id="hist-selection-actions" class="hist-selection-actions" hidden>
+              <button id="btn-clear-selection" class="hist-ghost-btn" type="button">
+                Clear Selection
+              </button>
+              <button id="btn-delete-selected" class="hist-danger-btn" type="button">
+                Delete Selected
+              </button>
+            </div>
+          </div>
+          <div id="hist-list" class="hist-list" role="list"></div>
+          <div id="hist-load-more-wrap" class="hist-load-more-wrap" hidden>
+            <button id="btn-load-more" class="hist-ghost-btn" type="button">Load more</button>
+          </div>
+        </div>
+      </main>
+
+      <!-- In-page Clear History confirmation dialog -->
+      <div id="clear-confirm-backdrop" class="clear-confirm-backdrop" hidden>
+        <div
+          class="clear-confirm-card"
+          role="alertdialog"
+          aria-modal="true"
+          aria-labelledby="clear-confirm-title"
+        >
+          <div class="clear-confirm-header">
+            <h2 id="clear-confirm-title">Clear Browsing History</h2>
+            <button id="btn-clear-confirm-close" class="hist-icon-btn" type="button" aria-label="Close">×</button>
+          </div>
+
+          <p class="clear-confirm-subtitle">Choose how much history to permanently delete:</p>
+
+          <div id="clear-range-options" class="clear-range-options" role="radiogroup" aria-label="Time range to clear">
+            <label class="clear-range-option">
+              <input type="radio" name="clear-range" value="last-hour" checked />
+              <span class="clear-range-label">
+                <strong>Last hour</strong>
+                <span>Visits from the past 60 minutes</span>
+              </span>
+            </label>
+            <label class="clear-range-option">
+              <input type="radio" name="clear-range" value="last-day" />
+              <span class="clear-range-label">
+                <strong>Last day</strong>
+                <span>Visits from the past 24 hours</span>
+              </span>
+            </label>
+            <label class="clear-range-option">
+              <input type="radio" name="clear-range" value="last-week" />
+              <span class="clear-range-label">
+                <strong>Last week</strong>
+                <span>Visits from the past 7 days</span>
+              </span>
+            </label>
+            <label class="clear-range-option is-all">
+              <input type="radio" name="clear-range" value="all" />
+              <span class="clear-range-label">
+                <strong>All history</strong>
+                <span>Every recorded visit across all dates</span>
+              </span>
+            </label>
+          </div>
+
+          <div id="clear-confirm-summary" class="clear-confirm-summary">
+            Checking matching entries…
+          </div>
+
+          <div class="clear-confirm-footer">
+            <button id="btn-clear-cancel" class="hist-ghost-btn" type="button">Cancel</button>
+            <button id="btn-clear-confirm" class="hist-danger-btn" type="button">
+              Clear History
+            </button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <script src="./history.js"></script>
+  </body>
+</html>

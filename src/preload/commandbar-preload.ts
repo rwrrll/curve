@@ -1,4 +1,5 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron';
+import type { HistorySuggestion } from '../shared/history';
 import {
   IPC,
   type CommandBarAction,
@@ -19,6 +20,9 @@ const api: CommandBarBridge = {
 
   sendAction: (action: CommandBarAction): Promise<void> =>
     ipcRenderer.invoke(IPC.CMDBAR_ACTION, action),
+
+  searchHistory: (query: string, limit?: number): Promise<HistorySuggestion[]> =>
+    ipcRenderer.invoke(IPC.HISTORY_SUGGEST, query, limit),
 };
 
 contextBridge.exposeInMainWorld('arcCommandBar', api);

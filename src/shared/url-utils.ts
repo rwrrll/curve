@@ -8,7 +8,7 @@ export interface ResolvedNavigation {
   displayLabel: string;
 }
 
-const EXPLICIT_SCHEME_RE = /^(?:https?:\/\/|file:\/\/|chrome:\/\/|about:|data:|mailto:)/i;
+const EXPLICIT_SCHEME_RE = /^(?:https?:\/\/|file:\/\/|chrome:\/\/|curve:\/\/|about:|data:|mailto:)/i;
 const LOCALHOST_RE = /^localhost(?::(\d{1,5}))?(?:[/?#].*)?$/i;
 const IPV4_RE = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})(?::(\d{1,5}))?(?:[/?#].*)?$/;
 const SINGLE_LABEL_PORT_RE = /^([a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?):(\d{1,5})(?:[/?#].*)?$/i;
@@ -185,6 +185,9 @@ export function formatDisplayUrl(rawUrl: string, maxLength = 72): string {
 export function getDisplayHost(url: string): string {
   try {
     const parsed = new URL(url);
+    if (parsed.protocol === 'curve:') {
+      return `curve://${parsed.host}`;
+    }
     if (!parsed.host) {
       return url;
     }
@@ -208,6 +211,14 @@ export function resolveNavigationInput(
   }
 
   if (EXPLICIT_SCHEME_RE.test(trimmed)) {
+    const lower = trimmed.toLowerCase().replace(/\/+$/, '');
+    if (lower === 'curve://history') {
+      return {
+        url: 'curve://history',
+        kind: 'url',
+        displayLabel: 'History',
+      };
+    }
     return {
       url: trimmed,
       kind: 'url',
@@ -296,7 +307,9 @@ export function isAllowedTabUrl(rawUrl: string): boolean {
   if (/[\u0000-\u001f\u007f]/.test(rawUrl)) return false;
   const trimmed = rawUrl.trim();
   if (!trimmed) return false;
-  if (trimmed.toLowerCase() === 'about:blank') return true;
+  const lower = trimmed.toLowerCase();
+  if (lower === 'about:blank') return true;
+  if (lower === 'curve://history' || lower === 'curve://history/') return true;
   try {
     const parsed = new URL(trimmed);
     return Boolean(ALLOWED_TAB_PROTOCOLS[parsed.protocol]);
@@ -321,7 +334,13 @@ export function extractExternalUrlsFromArgv(argv: readonly string[]): string[] {
     }
     const trimmed = raw.trim();
     if (/\s/.test(trimmed)) continue;
-    if (!isAllowedTabUrl(trimmed) || trimmed.toLowerCase() === 'about:blank') continue;
+    if (/[\u0000-\u001f\u007f]/.test(trimmed)) continue;
+    try {
+      const parsed = new URL(trimmed);
+      if (!ALLOWED_TAB_PROTOCOLS[parsed.protocol]) continue;
+    } catch {
+      continue;
+    }
     urls.push(trimmed);
   }
 

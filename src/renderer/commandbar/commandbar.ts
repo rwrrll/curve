@@ -1,3 +1,7 @@
+import {
+  formatRelativeVisitTime,
+  type HistorySuggestion,
+} from '../../shared/history';
 import type {
   CommandBarAction,
   CommandBarBridge,
@@ -43,15 +47,22 @@ type CommandBarEntry =
       icon?: string;
     }
   | {
+      kind: 'history';
+      suggestion: HistorySuggestion;
+      url: string;
+    }
+  | {
       kind: 'command';
-      command: 'migrate-arc';
+      command: 'migrate-arc' | 'open-history';
       title: string;
       subtitle: string;
+      shortcutHint?: string;
     };
 
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const DEFAULT_ACCENT = '#6cb9d9';
 const MIGRATE_ARC_QUERY_RE = /arc|migrat|import|cookie/i;
+const HISTORY_COMMAND_QUERY_RE = /hist|recent|visited|browsing|curve:\/\/history/i;
 
 const backdropEl = document.getElementById('backdrop') as HTMLDivElement;
 const cardEl = document.getElementById('cmdbar-card') as HTMLElement;
@@ -61,9 +72,13 @@ const inputEl = document.getElementById('cmdbar-input') as HTMLInputElement;
 const escBadgeEl = document.getElementById('esc-badge') as HTMLButtonElement;
 const sectionLabelEl = document.getElementById('results-section-label') as HTMLDivElement;
 const resultsEl = document.getElementById('results') as HTMLDivElement;
+const footerHistoryBtn = document.getElementById('btn-footer-history') as HTMLButtonElement | null;
+const footerHistoryKbd = document.getElementById('footer-history-kbd') as HTMLElement | null;
 
 let currentPayload: CommandBarOpenPayload | null = null;
 let currentEntries: CommandBarEntry[] = [];
+let currentHistorySuggestions: HistorySuggestion[] = [];
+let historyQuerySeq = 0;
 let rowElements: HTMLButtonElement[] = [];
 let selectedIndex = 0;
 let actionDispatched = false;
@@ -117,6 +132,17 @@ function createCommandIcon(): SVGSVGElement {
   ]);
 }
 
+function createHistoryIcon(): SVGSVGElement {
+  return createSvgElement('0 0 24 24', [
+    { tag: 'circle', attrs: { cx: '12', cy: '12', r: '9' } },
+    { tag: 'path', attrs: { d: 'M12 7v5l3.5 2' } },
+  ]);
+}
+
+function normalizeUrlKey(rawUrl: string): string {
+  return rawUrl.trim().toLowerCase().replace(/\/+$/, '');
+}
+
 function setLeadingInputIcon(kind: 'search' | 'url'): void {
   if (currentLeadingIconKind === kind) return;
   currentLeadingIconKind = kind;
@@ -166,6 +192,17 @@ function buildEntries(payload: CommandBarOpenPayload, rawQuery: string): Command
       resolvedUrl: resolved.url,
     });
 
+    if (HISTORY_COMMAND_QUERY_RE.test(q)) {
+      const shortcutHint = payload.platform === 'darwin' ? '⌘Y' : 'Ctrl+H';
+      entries.push({
+        kind: 'command',
+        command: 'open-history',
+        title: 'Open History',
+        subtitle: 'Search browsing history by text or date range',
+        shortcutHint,
+      });
+    }
+
     if (MIGRATE_ARC_QUERY_RE.test(q)) {
       entries.push({
         kind: 'command',
@@ -178,18 +215,34 @@ function buildEntries(payload: CommandBarOpenPayload, rawQuery: string): Command
     setLeadingInputIcon(payload.mode === 'navigate' ? 'url' : 'search');
   }
 
+  const shownUrls = new Set<string>();
   for (const suggestion of suggestions) {
     if (suggestion.kind === 'tab') {
+      const tabUrl = getTabFullUrl(payload, suggestion);
+      shownUrls.add(normalizeUrlKey(tabUrl));
       entries.push({
         kind: 'tab',
         suggestion,
-        url: getTabFullUrl(payload, suggestion),
+        url: tabUrl,
       });
     } else {
       entries.push({
         kind: 'space',
         suggestion,
         icon: payload.workspace.spaces.find((s) => s.id === suggestion.id)?.icon,
+      });
+    }
+  }
+
+  if (q.length > 0 && currentHistorySuggestions.length > 0) {
+    for (const hist of currentHistorySuggestions) {
+      const key = normalizeUrlKey(hist.url);
+      if (shownUrls.has(key)) continue;
+      shownUrls.add(key);
+      entries.push({
+        kind: 'history',
+        suggestion: hist,
+        url: hist.url,
       });
     }
   }
@@ -220,7 +273,32 @@ function createRowIcon(entry: CommandBarEntry): HTMLSpanElement {
 
   if (entry.kind === 'command') {
     iconWrap.classList.add('icon-navigate');
-    iconWrap.appendChild(createCommandIcon());
+    iconWrap.appendChild(
+      entry.command === 'open-history' ? createHistoryIcon() : createCommandIcon(),
+    );
+    return iconWrap;
+  }
+
+  if (entry.kind === 'history') {
+    const { suggestion, url } = entry;
+    const favicon = suggestion.favicon?.trim();
+    if (favicon) {
+      const img = document.createElement('img');
+      img.className = 'row-favicon';
+      img.alt = '';
+      img.referrerPolicy = 'no-referrer';
+      img.src = favicon;
+      img.addEventListener('error', () => {
+        if (img.parentElement === iconWrap) {
+          iconWrap.style.background = 'transparent';
+          iconWrap.replaceChild(createMonogramEl(suggestion.title, url), img);
+        }
+      });
+      iconWrap.appendChild(img);
+    } else {
+      iconWrap.style.background = 'transparent';
+      iconWrap.appendChild(createMonogramEl(suggestion.title, url));
+    }
     return iconWrap;
   }
 
@@ -281,7 +359,10 @@ function getActionHint(entry: CommandBarEntry): string {
     return entry.navKind === 'url' ? 'Open URL' : 'Search';
   }
   if (entry.kind === 'command') {
-    return 'Run';
+    return entry.shortcutHint ?? 'Run';
+  }
+  if (entry.kind === 'history') {
+    return 'Open URL';
   }
   if (entry.kind === 'space') {
     return 'Switch Space';
@@ -329,14 +410,17 @@ function updateSelectedRow(nextIndex: number, scrollIntoView: boolean): void {
   }
 }
 
-function renderResults(): void {
+function renderResults(preserveSelection = false): void {
   if (!currentPayload) return;
 
   const rawQuery = inputEl.value;
   const q = rawQuery.trim();
+  const prevSelectedIndex = selectedIndex;
   currentEntries = buildEntries(currentPayload, rawQuery);
   rowElements = [];
-  selectedIndex = 0;
+  selectedIndex = preserveSelection
+    ? Math.max(0, Math.min(prevSelectedIndex, Math.max(0, currentEntries.length - 1)))
+    : 0;
 
   if (q.length === 0 && currentEntries.length > 0) {
     sectionLabelEl.textContent = 'Recent & Open Tabs';
@@ -374,7 +458,9 @@ function renderResults(): void {
     titleEl.textContent =
       entry.kind === 'navigate' || entry.kind === 'command'
         ? entry.title
-        : entry.suggestion.title;
+        : entry.kind === 'history'
+          ? entry.suggestion.title.trim() || getDisplayHost(entry.url) || entry.url
+          : entry.suggestion.title;
 
     textWrap.appendChild(titleEl);
 
@@ -383,6 +469,8 @@ function renderResults(): void {
       const rtUrl = currentPayload?.runtime[entry.suggestion.id]?.currentUrl;
       const item = currentPayload?.workspace.items[entry.suggestion.id];
       rawUrl = rtUrl || (item?.type === 'tab' ? item.url : undefined);
+    } else if (entry.kind === 'history') {
+      rawUrl = entry.url;
     } else if (entry.kind === 'navigate' && entry.navKind === 'url') {
       rawUrl = entry.resolvedUrl;
     }
@@ -415,7 +503,9 @@ function renderResults(): void {
       subtitleEl.textContent =
         entry.kind === 'navigate' || entry.kind === 'command'
           ? entry.subtitle
-          : entry.suggestion.subtitle;
+          : entry.kind === 'history'
+            ? entry.url
+            : entry.suggestion.subtitle;
       textWrap.appendChild(subtitleEl);
     }
 
@@ -428,6 +518,13 @@ function renderResults(): void {
           (s) => s.id === currentPayload?.activeSpaceId,
         )?.theme.accent || DEFAULT_ACCENT;
       metaWrap.appendChild(createSpacePill('Command', activeAccent));
+    } else if (entry.kind === 'history') {
+      const activeAccent =
+        currentPayload?.workspace.spaces.find(
+          (s) => s.id === currentPayload?.activeSpaceId,
+        )?.theme.accent || DEFAULT_ACCENT;
+      const rel = formatRelativeVisitTime(entry.suggestion.lastVisitedAt);
+      metaWrap.appendChild(createSpacePill(`History · ${rel}`, activeAccent));
     } else if (entry.kind === 'tab') {
       const spaceLabel =
         entry.suggestion.spaceTitle ||
@@ -497,6 +594,15 @@ function executeEntry(entry: CommandBarEntry): void {
     return;
   }
 
+  if (entry.kind === 'history') {
+    dispatchAction({
+      kind: 'navigate',
+      input: entry.url,
+      mode: currentPayload?.mode ?? 'new-tab',
+    });
+    return;
+  }
+
   if (entry.kind === 'space') {
     dispatchAction({
       kind: 'switch-space',
@@ -514,11 +620,38 @@ function executeEntry(entry: CommandBarEntry): void {
   });
 }
 
+function refreshHistorySuggestions(): void {
+  const q = inputEl.value.trim();
+  const seq = ++historyQuerySeq;
+  if (!q || !window.arcCommandBar?.searchHistory) {
+    currentHistorySuggestions = [];
+    return;
+  }
+
+  void window.arcCommandBar
+    .searchHistory(q, 6)
+    .then((items) => {
+      if (seq !== historyQuerySeq) return;
+      currentHistorySuggestions = items;
+      renderResults(true);
+    })
+    .catch(() => {
+      if (seq !== historyQuerySeq) return;
+      currentHistorySuggestions = [];
+    });
+}
+
 function handleOpen(payload: CommandBarOpenPayload): void {
   currentPayload = payload;
+  currentHistorySuggestions = [];
+  historyQuerySeq += 1;
   actionDispatched = false;
   lastMouseX = -1;
   lastMouseY = -1;
+
+  if (footerHistoryKbd) {
+    footerHistoryKbd.textContent = payload.platform === 'darwin' ? '⌘Y' : 'Ctrl+H';
+  }
 
   // Sync mode pill & active space accent
   if (payload.mode === 'navigate') {
@@ -538,6 +671,9 @@ function handleOpen(payload: CommandBarOpenPayload): void {
   inputEl.value = payload.initialQuery;
   selectedIndex = 0;
   renderResults();
+  if (payload.initialQuery.trim().length > 0) {
+    refreshHistorySuggestions();
+  }
 
   // Trigger entrance animation cleanly on every reopen
   backdropEl.classList.remove('is-open');
@@ -556,6 +692,11 @@ function handleOpen(payload: CommandBarOpenPayload): void {
 
 inputEl.addEventListener('input', () => {
   renderResults();
+  refreshHistorySuggestions();
+});
+
+footerHistoryBtn?.addEventListener('click', () => {
+  dispatchAction({ kind: 'run-command', command: 'open-history' });
 });
 
 backdropEl.addEventListener('mousedown', (e) => {
@@ -601,11 +742,16 @@ window.addEventListener('keydown', (e) => {
   if (e.key === 'Tab') {
     e.preventDefault();
     const selected = currentEntries[selectedIndex];
-    if (selected && selected.kind === 'tab' && selected.url.length > 0) {
+    if (
+      selected &&
+      (selected.kind === 'tab' || selected.kind === 'history') &&
+      selected.url.length > 0
+    ) {
       inputEl.value = selected.url;
       inputEl.focus();
       inputEl.setSelectionRange(inputEl.value.length, inputEl.value.length);
       renderResults();
+      refreshHistorySuggestions();
     }
     return;
   }

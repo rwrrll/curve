@@ -18,7 +18,8 @@ export type ShortcutEvent =
         | 'find'
         | 'find-next'
         | 'find-prev'
-        | 'downloads';
+        | 'downloads'
+        | 'history';
     }
   | { kind: 'space-index'; index: number }
   | { kind: 'favorite-index'; index: number };
@@ -70,6 +71,8 @@ export function matchShortcut(
     if (code === 'KeyF' || key === 'f') return { kind: 'find' };
     if (code === 'KeyG' || key === 'g') return { kind: 'find-next' };
     if (code === 'KeyJ' || key === 'j') return { kind: 'downloads' };
+    if (isMac && (code === 'KeyY' || key === 'y')) return { kind: 'history' };
+    if (!isMac && (code === 'KeyH' || key === 'h')) return { kind: 'history' };
     if (code === 'BracketLeft' || key === '[') return { kind: 'back' };
     if (code === 'BracketRight' || key === ']') return { kind: 'forward' };
     const digitIndex = parseDigitIndex(input);

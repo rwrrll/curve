@@ -284,6 +284,95 @@ async function main() {
     assert.equal(bodyText, 'Authenticated as alice');
     console.log('✓ 6. HTTP Basic Auth prompted in overlay modal and authenticated cleanly');
 
+    // 7. Cmd+Y opens curve://history tab showing recorded visits, supports search, delete, and clear with confirmation
+    await sleep(250);
+    await cdpCall(sidebar.webSocketDebuggerUrl, 'Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key: 'y',
+      code: 'KeyY',
+      modifiers: 4, // Meta on macOS
+      windowsVirtualKeyCode: 89,
+      nativeVirtualKeyCode: 16,
+    });
+    const historyTarget = await waitForTarget(
+      (t) => t.url.includes('history/index.html'),
+      'curve://history tab',
+    );
+    const histDeadline = Date.now() + 6_000;
+    let histTitles = [];
+    while (Date.now() < histDeadline) {
+      histTitles =
+        (await evalInTarget(
+          historyTarget,
+          `Array.from(document.querySelectorAll('.hist-row-title')).map((el) => el.textContent?.trim() || '')`,
+        )) || [];
+      if (histTitles.length >= 2) break;
+      await sleep(150);
+    }
+    assert.ok(histTitles.length >= 2, `Expected at least 2 recorded history visits, got ${JSON.stringify(histTitles)}`);
+
+    // Filter by text
+    await evalInTarget(
+      historyTarget,
+      `(() => {
+        const input = document.getElementById('hist-search-input');
+        input.value = 'Favorite One';
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      })()`,
+    );
+    await sleep(250);
+    const filteredCount = await evalInTarget(
+      historyTarget,
+      `document.querySelectorAll('.hist-row').length`,
+    );
+    assert.equal(filteredCount, 1);
+
+    // Clear search and select first entry -> Delete Selected
+    await evalInTarget(
+      historyTarget,
+      `document.getElementById('btn-clear-search')?.click()`,
+    );
+    await sleep(250);
+    const beforeDeleteCount = await evalInTarget(
+      historyTarget,
+      `document.querySelectorAll('.hist-row').length`,
+    );
+    await evalInTarget(
+      historyTarget,
+      `(() => {
+        const cb = document.querySelector('.hist-row-checkbox');
+        cb?.click();
+      })()`,
+    );
+    await sleep(150);
+    await evalInTarget(
+      historyTarget,
+      `document.getElementById('btn-delete-selected')?.click()`,
+    );
+    await sleep(250);
+    const afterDeleteCount = await evalInTarget(
+      historyTarget,
+      `document.querySelectorAll('.hist-row').length`,
+    );
+    assert.equal(afterDeleteCount, beforeDeleteCount - 1);
+
+    // Open Clear History confirmation dialog, confirm clearing last hour
+    await evalInTarget(historyTarget, `document.getElementById('btn-open-clear')?.click()`);
+    await sleep(250);
+    const confirmVisible = await evalInTarget(
+      historyTarget,
+      `!document.getElementById('clear-confirm-backdrop')?.hidden`,
+    );
+    assert.equal(confirmVisible, true);
+    await evalInTarget(historyTarget, `document.getElementById('btn-clear-confirm')?.click()`);
+    await sleep(250);
+    const remainingAfterClear = await evalInTarget(
+      historyTarget,
+      `document.querySelectorAll('.hist-row').length`,
+    );
+    assert.equal(remainingAfterClear, 0);
+    console.log('✓ 7. Cmd+Y opened curve://history tab with recording, search, delete selected, and confirmed clear');
+
     console.log('\nAll E2E regression tests passed!');
   } finally {
     proc.kill('SIGTERM');

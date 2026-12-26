@@ -44,6 +44,7 @@ export interface MenuActions {
   openFindBar: () => void;
   findStep: (forward: boolean) => void;
   toggleDownloads: () => void;
+  openHistory: () => void;
 }
 
 export function setupApplicationMenu(
@@ -197,6 +198,11 @@ export function setupApplicationMenu(
           label: 'Downloads',
           accelerator: 'CmdOrCtrl+J',
           click: () => actions.toggleDownloads(),
+        },
+        {
+          label: 'History',
+          accelerator: isMac ? 'Cmd+Y' : 'Ctrl+H',
+          click: () => actions.openHistory(),
         },
         { type: 'separator' },
         {

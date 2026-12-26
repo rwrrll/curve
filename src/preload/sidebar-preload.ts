@@ -120,6 +120,7 @@ const api: SidebarBridge = {
     ipcRenderer.invoke(IPC.DOWNLOAD_SHOW_IN_FINDER, id),
   cancelDownload: (id: string): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOAD_CANCEL, id),
   clearFinishedDownloads: (): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOAD_CLEAR_FINISHED),
+  openHistoryTab: (): Promise<void> => ipcRenderer.invoke(IPC.HISTORY_OPEN_TAB),
 };
 
 contextBridge.exposeInMainWorld('arcSidebar', api);

@@ -8,6 +8,7 @@ import {
   type Rectangle,
   type WebContents,
 } from 'electron';
+import { HISTORY_URL, isHistoryUrl } from '../shared/history';
 import { matchShortcut, type ShortcutEvent } from '../shared/shortcuts';
 import {
   DEFAULT_IDLE_SLEEP_MS,
@@ -16,7 +17,14 @@ import {
   pickEvictionCandidates,
 } from '../shared/tab-eviction';
 import { isAllowedTabUrl } from '../shared/url-utils';
-import type { FindResultPayload, TabItem, TabRuntimeState } from '../shared/types';
+import {
+  IPC,
+  type FindResultPayload,
+  type HistoryOpenPayload,
+  type TabItem,
+  type TabRuntimeState,
+} from '../shared/types';
+import { registerTrustedUiView } from './ipc-auth';
 
 export type { ShortcutEvent };
 
@@ -37,15 +45,28 @@ export interface ViewManagerCallbacks {
   onShortcut: (event: ShortcutEvent) => void;
   onFindResult?: (tabId: string, result: FindResultPayload) => void;
   onTargetUrlChange?: (tabId: string, url: string) => void;
+  onHistoryVisit?: (tabId: string, visit: { url: string; title?: string; favicon?: string }) => void;
+  onHistoryMetadata?: (
+    tabId: string,
+    patch: { url: string; title?: string; favicon?: string },
+  ) => void;
+}
+
+export interface HistoryPageConfig {
+  preloadPath: string;
+  htmlPath: string;
+  getOpenPayload: () => HistoryOpenPayload;
 }
 
 const VIEW_BORDER_RADIUS = 10;
 const VIEW_BACKGROUND_COLOR = '#ffffff';
+const HISTORY_BACKGROUND_COLOR = '#13151a';
 
 export class ViewManager {
   private readonly win: BrowserWindow;
   private readonly callbacks: ViewManagerCallbacks;
   private readonly views = new Map<string, WebContentsView>();
+  private readonly viewKind = new Map<string, 'web' | 'history'>();
   private readonly runtime = new Map<string, TabRuntimeState>();
   private readonly lastActiveAt = new Map<string, number>();
   private lruOrder: string[] = [];
@@ -55,18 +76,25 @@ export class ViewManager {
   private readonly maxLiveViews: number;
   private readonly idleSleepMs: number;
   private readonly tabPreloadPath?: string;
+  private readonly historyPage?: HistoryPageConfig;
   private idleSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
     win: BrowserWindow,
     callbacks: ViewManagerCallbacks,
-    options?: { maxLiveViews?: number; idleSleepMs?: number; tabPreloadPath?: string }
+    options?: {
+      maxLiveViews?: number;
+      idleSleepMs?: number;
+      tabPreloadPath?: string;
+      historyPage?: HistoryPageConfig;
+    }
   ) {
     this.win = win;
     this.callbacks = callbacks;
     this.maxLiveViews = Math.max(1, options?.maxLiveViews ?? DEFAULT_MAX_LIVE_VIEWS);
     this.idleSleepMs = options?.idleSleepMs ?? DEFAULT_IDLE_SLEEP_MS;
     this.tabPreloadPath = options?.tabPreloadPath;
+    this.historyPage = options?.historyPage;
     if (this.idleSleepMs > 0) {
       this.idleSweepTimer = setInterval(() => {
         this.sweepIdleTabs();
@@ -122,8 +150,18 @@ export class ViewManager {
 
   navigateTab(tabId: string, url: string, fallbackTab?: TabItem): void {
     if (!isAllowedTabUrl(url)) return;
+    const desiredKind: 'web' | 'history' =
+      isHistoryUrl(url) && this.historyPage ? 'history' : 'web';
     const existing = this.views.get(tabId);
-    if (existing && !existing.webContents.isDestroyed()) {
+    const existingKind = this.viewKind.get(tabId);
+
+    if (existing && !existing.webContents.isDestroyed() && existingKind === desiredKind) {
+      if (desiredKind === 'history' && this.historyPage) {
+        this.touchLru(tabId);
+        existing.webContents.send(IPC.HISTORY_OPEN, this.historyPage.getOpenPayload());
+        this.callbacks.onRuntimeChange();
+        return;
+      }
       const state = this.runtime.get(tabId);
       if (state) {
         // Keep currentUrl at the committed URL until did-navigate commits
@@ -145,13 +183,36 @@ export class ViewManager {
       return;
     }
 
-    if (!fallbackTab) return;
+    const wasActive = this.activeTabId === tabId;
+    if (existing) {
+      this.disposeTab(tabId);
+    }
 
-    const targetTab: TabItem = { ...fallbackTab, url };
-    if (this.activeTabId === tabId) {
-      this.activateTab(targetTab);
+    const normalizedUrl = desiredKind === 'history' ? HISTORY_URL : url;
+    const baseTab: TabItem | undefined = fallbackTab
+      ? {
+          ...fallbackTab,
+          url: normalizedUrl,
+          ...(desiredKind === 'history' ? { title: 'History' } : {}),
+        }
+      : {
+          id: tabId,
+          type: 'tab',
+          title: desiredKind === 'history' ? 'History' : '',
+          url: normalizedUrl,
+          createdAt: Date.now(),
+        };
+
+    if (desiredKind === 'history') {
+      this.callbacks.onTabMetadataUpdate(tabId, { url: HISTORY_URL, title: 'History' });
+    } else if (existingKind === 'history') {
+      this.callbacks.onTabMetadataUpdate(tabId, { url: normalizedUrl });
+    }
+
+    if (wasActive) {
+      this.activateTab(baseTab);
     } else {
-      this.getOrCreateView(targetTab);
+      this.getOrCreateView(baseTab);
       this.touchLru(tabId);
       this.evictIfNeeded(tabId);
       this.callbacks.onRuntimeChange();
@@ -222,10 +283,33 @@ export class ViewManager {
   reload(tabId: string, ignoreCache = false): void {
     const wc = this.getLiveWebContents(tabId);
     if (!wc) return;
+    if (this.viewKind.get(tabId) === 'history') {
+      wc.send(IPC.HISTORY_CHANGED);
+      return;
+    }
     if (ignoreCache) {
       wc.reloadIgnoringCache();
     } else {
       wc.reload();
+    }
+  }
+
+  notifyHistoryViewsChanged(): void {
+    for (const [tabId, kind] of this.viewKind) {
+      if (kind !== 'history') continue;
+      const wc = this.getLiveWebContents(tabId);
+      if (wc) {
+        wc.send(IPC.HISTORY_CHANGED);
+      }
+    }
+  }
+
+  focusHistoryView(tabId: string): void {
+    if (this.viewKind.get(tabId) !== 'history' || !this.historyPage) return;
+    const wc = this.getLiveWebContents(tabId);
+    if (wc) {
+      wc.send(IPC.HISTORY_OPEN, this.historyPage.getOpenPayload());
+      wc.focus();
     }
   }
 
@@ -302,6 +386,7 @@ export class ViewManager {
     }
 
     this.views.clear();
+    this.viewKind.clear();
     this.runtime.clear();
     this.lastActiveAt.clear();
     this.lruOrder = [];
@@ -326,12 +411,48 @@ export class ViewManager {
   }
 
   private getOrCreateView(tab: TabItem): WebContentsView {
+    const desiredKind: 'web' | 'history' =
+      isHistoryUrl(tab.url) && this.historyPage ? 'history' : 'web';
     const existing = this.views.get(tab.id);
     if (existing) {
-      if (!existing.webContents.isDestroyed()) {
+      if (!existing.webContents.isDestroyed() && this.viewKind.get(tab.id) === desiredKind) {
         return existing;
       }
       this.disposeTab(tab.id);
+    }
+
+    if (desiredKind === 'history' && this.historyPage) {
+      const historyPage = this.historyPage;
+      const view = new WebContentsView({
+        webPreferences: {
+          preload: historyPage.preloadPath,
+          contextIsolation: true,
+          nodeIntegration: false,
+          sandbox: true,
+        },
+      });
+      view.setBorderRadius(VIEW_BORDER_RADIUS);
+      view.setBackgroundColor(HISTORY_BACKGROUND_COLOR);
+      registerTrustedUiView(view.webContents, historyPage.htmlPath);
+
+      const state: TabRuntimeState = {
+        tabId: tab.id,
+        loaded: true,
+        loading: false,
+        currentUrl: HISTORY_URL,
+        currentTitle: 'History',
+        canGoBack: false,
+        canGoForward: false,
+        audible: false,
+      };
+
+      this.views.set(tab.id, view);
+      this.viewKind.set(tab.id, 'history');
+      this.runtime.set(tab.id, state);
+      this.wireHistoryWebContents(view);
+
+      void view.webContents.loadFile(historyPage.htmlPath).catch(() => {});
+      return view;
     }
 
     const view = new WebContentsView({
@@ -360,6 +481,7 @@ export class ViewManager {
     };
 
     this.views.set(tab.id, view);
+    this.viewKind.set(tab.id, 'web');
     this.runtime.set(tab.id, state);
     this.wireWebContents(tab.id, view);
 
@@ -368,6 +490,32 @@ export class ViewManager {
     }
 
     return view;
+  }
+
+  private wireHistoryWebContents(view: WebContentsView): void {
+    const wc = view.webContents;
+
+    wc.on('devtools-opened', () => {
+      if (!wc.isDestroyed()) {
+        view.setBorderRadius(0);
+      }
+    });
+
+    wc.on('devtools-closed', () => {
+      if (!wc.isDestroyed()) {
+        view.setBorderRadius(VIEW_BORDER_RADIUS);
+      }
+    });
+
+    wc.on('before-input-event', (event, input) => {
+      if (input.type !== 'keyDown') return;
+      const shortcut = matchShortcut(input);
+      // Let Cmd/Ctrl+F reach the History page so it focuses the built-in History search input
+      if (shortcut && shortcut.kind !== 'find') {
+        event.preventDefault();
+        this.callbacks.onShortcut(shortcut);
+      }
+    });
   }
 
   private wireWebContents(tabId: string, view: WebContentsView): void {
@@ -432,6 +580,10 @@ export class ViewManager {
     wc.on('page-title-updated', (_event, title) => {
       if (patchRuntime({ currentTitle: title })) {
         this.callbacks.onTabMetadataUpdate(tabId, { title });
+        const committedUrl = wc.isDestroyed() ? '' : wc.getURL();
+        if (committedUrl) {
+          this.callbacks.onHistoryMetadata?.(tabId, { url: committedUrl, title });
+        }
         this.callbacks.onRuntimeChange();
       }
     });
@@ -446,6 +598,12 @@ export class ViewManager {
         })
       ) {
         this.callbacks.onTabMetadataUpdate(tabId, { url });
+        const rt = this.runtime.get(tabId);
+        this.callbacks.onHistoryVisit?.(tabId, {
+          url,
+          title: wc.getTitle() || undefined,
+          favicon: rt?.favicon,
+        });
         this.callbacks.onRuntimeChange();
       }
     });
@@ -460,6 +618,12 @@ export class ViewManager {
         })
       ) {
         this.callbacks.onTabMetadataUpdate(tabId, { url });
+        const rt = this.runtime.get(tabId);
+        this.callbacks.onHistoryVisit?.(tabId, {
+          url,
+          title: wc.getTitle() || undefined,
+          favicon: rt?.favicon,
+        });
         this.callbacks.onRuntimeChange();
       }
     });
@@ -469,6 +633,10 @@ export class ViewManager {
       if (!favicon) return;
       if (patchRuntime({ favicon })) {
         this.callbacks.onTabMetadataUpdate(tabId, { favicon });
+        const committedUrl = wc.isDestroyed() ? '' : wc.getURL();
+        if (committedUrl) {
+          this.callbacks.onHistoryMetadata?.(tabId, { url: committedUrl, favicon });
+        }
         this.callbacks.onRuntimeChange();
       }
     });
@@ -700,6 +868,7 @@ export class ViewManager {
     const view = this.views.get(tabId);
     const hadRuntime = this.runtime.delete(tabId);
     this.views.delete(tabId);
+    this.viewKind.delete(tabId);
     this.lastActiveAt.delete(tabId);
 
     const lruIdx = this.lruOrder.indexOf(tabId);

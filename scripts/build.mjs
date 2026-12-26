@@ -127,6 +127,21 @@ async function buildApp() {
     );
   }
 
+  if (fs.existsSync('src/preload/history-preload.ts')) {
+    jobs.push(
+      esbuild.build({
+        entryPoints: ['src/preload/history-preload.ts'],
+        outfile: 'dist/preload/history-preload.js',
+        bundle: true,
+        platform: 'node',
+        format: 'cjs',
+        target: 'node22',
+        external: ['electron'],
+        sourcemap: true,
+      })
+    );
+  }
+
   if (fs.existsSync('src/preload/tab-preload.ts')) {
     jobs.push(
       esbuild.build({
@@ -203,6 +218,20 @@ async function buildApp() {
       esbuild.build({
         entryPoints: ['src/renderer/downloads/downloads.ts'],
         outfile: 'dist/renderer/downloads/downloads.js',
+        bundle: true,
+        platform: 'browser',
+        format: 'iife',
+        target: 'chrome134',
+        sourcemap: true,
+      })
+    );
+  }
+
+  if (fs.existsSync('src/renderer/history/history.ts')) {
+    jobs.push(
+      esbuild.build({
+        entryPoints: ['src/renderer/history/history.ts'],
+        outfile: 'dist/renderer/history/history.js',
         bundle: true,
         platform: 'browser',
         format: 'iife',

@@ -1564,8 +1564,13 @@ async function init(): Promise<void> {
 
   const downloadDock = document.getElementById('download-dock') as HTMLDivElement | null;
   const downloadsBtn = document.getElementById('btn-downloads') as HTMLButtonElement | null;
+  const historyBtn = document.getElementById('btn-history') as HTMLButtonElement | null;
   let dismissedCompletedId: string | null = null;
   let dismissTimer: number | null = null;
+
+  historyBtn?.addEventListener('click', () => {
+    void window.arcSidebar.openHistoryTab();
+  });
 
   downloadsBtn?.addEventListener('click', () => {
     void window.arcSidebar.openDownloadsOverlay();
@@ -1699,6 +1704,9 @@ async function init(): Promise<void> {
   void window.arcSidebar.getDownloads().then(renderDownloadsDock);
 
   const initial = await window.arcSidebar.getSnapshot();
+  if (historyBtn) {
+    historyBtn.title = initial.platform === 'darwin' ? 'History (⌘Y)' : 'History (Ctrl+H)';
+  }
   render(initial);
 }
 

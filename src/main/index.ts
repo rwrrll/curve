@@ -21,6 +21,12 @@ import {
   restoreLastClosedTab,
   type ClosedTabEntry,
 } from '../shared/closed-tabs';
+import {
+  HISTORY_URL,
+  isHistoryUrl,
+  type HistoryClearRange,
+  type HistorySearchParams,
+} from '../shared/history';
 import { TabActivationHistory } from '../shared/tab-history';
 import { matchShortcut } from '../shared/shortcuts';
 import { formatHttpAuthPrompt } from '../shared/http-auth';
@@ -35,6 +41,7 @@ import {
   type CommandBarAction,
   type CommandBarMode,
   type DropTarget,
+  type HistoryOpenPayload,
   type ModalOpenPayload,
   type ModalResult,
   type NativeContextMenuItem,
@@ -54,6 +61,7 @@ import { CommandBarController } from './command-bar-view';
 import { DownloadManager } from './download-manager';
 import { DownloadsOverlayController } from './downloads-view';
 import { FindBarController } from './find-bar-view';
+import { HistoryStore } from './history-store';
 import { LinkPreviewController } from './link-preview-view';
 import { ModalController } from './modal-view';
 import { OmarchyThemeWatcher } from './omarchy-theme';
@@ -83,6 +91,8 @@ let linkPreview: LinkPreviewController | null = null;
 let modalOverlay: ModalController | null = null;
 let downloadsOverlay: DownloadsOverlayController | null = null;
 let downloadManager: DownloadManager | null = null;
+let historyStore: HistoryStore | null = null;
+const lastVisitByTabId = new Map<string, { visitId: number; url: string }>();
 let permissionController: PermissionController | null = null;
 let pendingModalResolve: ((result: ModalResult | null) => void) | null = null;
 let activeModalKind: ModalOpenPayload['kind'] | null = null;
@@ -257,8 +267,89 @@ function openCommandBar(mode: CommandBarMode): void {
     activeSpaceId: state.activeSpaceId,
     workspace: state,
     runtime: viewManager?.getRuntimeMap() ?? {},
+    platform: process.platform,
     ...(currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
   });
+}
+
+function getHistoryOpenPayload(): HistoryOpenPayload {
+  const activeSpaceAccent =
+    state?.spaces.find((s) => s.id === state?.activeSpaceId)?.theme.accent;
+  return {
+    platform: process.platform,
+    ...(activeSpaceAccent ? { accent: activeSpaceAccent } : {}),
+    ...(currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
+  };
+}
+
+function findHistoryTabInSpace(ws: WorkspaceState, spaceId: string): string | null {
+  const space = ws.spaces.find((s) => s.id === spaceId);
+  if (!space) return null;
+
+  for (const id of space.unpinnedIds) {
+    const item = ws.items[id];
+    if (item?.type === 'tab' && isHistoryUrl(item.url)) {
+      return id;
+    }
+  }
+
+  const visited = new Set<string>();
+  const walk = (ids: readonly string[]): string | null => {
+    for (const id of ids) {
+      if (visited.has(id)) continue;
+      visited.add(id);
+      const item = ws.items[id];
+      if (!item) continue;
+      if (item.type === 'tab' && isHistoryUrl(item.url)) {
+        return id;
+      }
+      if (item.type === 'folder') {
+        const nested = walk(item.childrenIds);
+        if (nested) return nested;
+      }
+    }
+    return null;
+  };
+  return walk(space.pinnedIds);
+}
+
+function openHistoryTab(): void {
+  if (!state) return;
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    createMainWindow(null);
+  }
+  if (commandBar?.isOpen()) {
+    commandBar.close();
+  }
+  if (downloadsOverlay?.isOpen()) {
+    downloadsOverlay.close();
+  }
+
+  const existingId = findHistoryTabInSpace(state, state.activeSpaceId);
+  if (existingId) {
+    state = ops.activateTab(state, existingId);
+    syncActiveView();
+    viewManager?.focusHistoryView(existingId);
+    viewManager?.focusActiveView();
+    broadcastState();
+    return;
+  }
+
+  const res = ops.createTab(state, {
+    url: HISTORY_URL,
+    title: 'History',
+    spaceId: state.activeSpaceId,
+    pinned: false,
+    activate: true,
+  });
+  state = res.state;
+  syncActiveView();
+  viewManager?.focusActiveView();
+  broadcastState();
+}
+
+function isValidClearRange(value: unknown): value is HistoryClearRange {
+  return value === 'last-hour' || value === 'last-day' || value === 'last-week' || value === 'all';
 }
 
 function openFindBar(): void {
@@ -335,6 +426,7 @@ function closeTabById(tabId: string, forceDelete = false): void {
   state = res.state;
   closedTabs = res.stack;
   tabHistory.removeEverywhere(tabId);
+  lastVisitByTabId.delete(tabId);
   viewManager?.unloadTab(res.unloadedTabId);
 
   if (wasActive) {
@@ -876,6 +968,9 @@ function handleShortcut(event: ShortcutEvent): void {
     case 'downloads':
       downloadsOverlay?.toggle(downloadManager?.getDownloads() ?? []);
       break;
+    case 'history':
+      openHistoryTab();
+      break;
   }
 }
 
@@ -1221,6 +1316,71 @@ function registerIpcHandlers(): void {
     downloadManager?.clearFinished();
   });
 
+  ipcMain.handle(IPC.HISTORY_GET_INIT, (): HistoryOpenPayload => {
+    return getHistoryOpenPayload();
+  });
+
+  ipcMain.handle(IPC.HISTORY_OPEN_TAB, (): void => {
+    openHistoryTab();
+  });
+
+  ipcMain.handle(IPC.HISTORY_SEARCH, (_ev, params?: HistorySearchParams) => {
+    return historyStore?.search(params ?? {}) ?? { entries: [], totalCount: 0, hasMore: false };
+  });
+
+  ipcMain.handle(IPC.HISTORY_SUGGEST, (_ev, query: string, limit?: number) => {
+    if (typeof query !== 'string') return [];
+    const safeLimit = typeof limit === 'number' && Number.isFinite(limit) ? limit : 6;
+    return historyStore?.searchSuggestions(query, safeLimit) ?? [];
+  });
+
+  ipcMain.handle(IPC.HISTORY_DELETE_ENTRIES, (_ev, ids: number[]): number => {
+    if (!Array.isArray(ids) || !historyStore) return 0;
+    const deleted = historyStore.deleteEntries(ids);
+    if (deleted > 0) {
+      viewManager?.notifyHistoryViewsChanged();
+      showToast(`Deleted ${deleted} history ${deleted === 1 ? 'entry' : 'entries'}`);
+    }
+    return deleted;
+  });
+
+  ipcMain.handle(IPC.HISTORY_COUNT_RANGE, (_ev, range: unknown): number => {
+    if (!isValidClearRange(range) || !historyStore) return 0;
+    return historyStore.countRange(range);
+  });
+
+  ipcMain.handle(IPC.HISTORY_CLEAR_RANGE, (_ev, range: unknown): number => {
+    if (!isValidClearRange(range) || !historyStore) return 0;
+    const deleted = historyStore.clearRange(range);
+    if (deleted > 0) {
+      viewManager?.notifyHistoryViewsChanged();
+      showToast(`Cleared ${deleted.toLocaleString()} history ${deleted === 1 ? 'entry' : 'entries'}`);
+    }
+    return deleted;
+  });
+
+  ipcMain.handle(
+    IPC.HISTORY_OPEN_URL,
+    (_ev, rawUrl: string, options?: { background?: boolean }): void => {
+      if (!state || typeof rawUrl !== 'string') return;
+      const trimmed = rawUrl.trim();
+      if (!isAllowedTabUrl(trimmed) || isHistoryUrl(trimmed)) return;
+      const activate = !options?.background;
+      const res = ops.createTab(state, {
+        url: trimmed,
+        spaceId: state.activeSpaceId,
+        pinned: false,
+        activate,
+      });
+      state = res.state;
+      if (activate) {
+        syncActiveView();
+        viewManager?.focusActiveView();
+      }
+      broadcastState();
+    },
+  );
+
   ipcMain.on(IPC.TAB_SWIPE_NAV, (event, direction: 'back' | 'forward'): void => {
     if (direction !== 'back' && direction !== 'forward') return;
     viewManager?.navigateHistoryForActiveSender(event.sender, direction);
@@ -1252,6 +1412,8 @@ function registerIpcHandlers(): void {
       case 'run-command': {
         if (action.command === 'migrate-arc') {
           void promptArcMigration({ automatic: false });
+        } else if (action.command === 'open-history') {
+          openHistoryTab();
         }
         break;
       }
@@ -1391,8 +1553,29 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
       }
       linkPreview.update(url, viewManager.getViewportBounds());
     },
+    onHistoryVisit: (tabId, visit) => {
+      if (!historyStore) return;
+      const visitId = historyStore.recordVisit(visit);
+      if (visitId !== null) {
+        lastVisitByTabId.set(tabId, { visitId, url: visit.url.trim() });
+        viewManager?.notifyHistoryViewsChanged();
+      }
+    },
+    onHistoryMetadata: (tabId, patch) => {
+      if (!historyStore) return;
+      const tracked = lastVisitByTabId.get(tabId);
+      if (!tracked || tracked.url !== patch.url.trim()) return;
+      if (historyStore.updateVisitMetadata(tracked.visitId, patch)) {
+        viewManager?.notifyHistoryViewsChanged();
+      }
+    },
   }, {
     tabPreloadPath: path.join(__dirname, '../preload/tab-preload.js'),
+    historyPage: {
+      preloadPath: path.join(__dirname, '../preload/history-preload.js'),
+      htmlPath: path.join(__dirname, '../renderer/history/index.html'),
+      getOpenPayload: getHistoryOpenPayload,
+    },
   });
   viewManager = vm;
 
@@ -1752,6 +1935,10 @@ function bootstrap(): void {
       viewManager.destroyAll();
       viewManager = null;
     }
+    if (historyStore) {
+      historyStore.close();
+      historyStore = null;
+    }
   });
 
   void app.whenReady().then(() => {
@@ -1776,6 +1963,8 @@ function bootstrap(): void {
     const loaded = store.load();
     state = loaded.state;
 
+    historyStore = new HistoryStore(path.join(app.getPath('userData'), 'history.sqlite'));
+
     registerIpcHandlers();
 
     menuActions = {
@@ -1784,6 +1973,9 @@ function bootstrap(): void {
       findStep,
       toggleDownloads: () => {
         downloadsOverlay?.toggle(downloadManager?.getDownloads() ?? []);
+      },
+      openHistory: () => {
+        openHistoryTab();
       },
       closeCurrentTab,
       reopenClosedTab: () => {

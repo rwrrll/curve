@@ -1,4 +1,10 @@
 import type { DownloadRecord } from './downloads';
+import type {
+  HistoryClearRange,
+  HistorySearchParams,
+  HistorySearchResult,
+  HistorySuggestion,
+} from './history';
 
 export interface SpaceTheme {
   /** Primary accent/mid-tone hex color, e.g. "#6cb9d9" */
@@ -120,6 +126,7 @@ export interface CommandBarOpenPayload {
   activeSpaceId: string;
   workspace: WorkspaceState;
   runtime: Record<string, TabRuntimeState>;
+  platform: NodeJS.Platform;
   systemTheme?: SystemTheme;
 }
 
@@ -127,8 +134,14 @@ export type CommandBarAction =
   | { kind: 'navigate'; input: string; mode: CommandBarMode }
   | { kind: 'switch-tab'; tabId: string; spaceId?: string }
   | { kind: 'switch-space'; spaceId: string }
-  | { kind: 'run-command'; command: 'migrate-arc' }
+  | { kind: 'run-command'; command: 'migrate-arc' | 'open-history' }
   | { kind: 'dismiss' };
+
+export interface HistoryOpenPayload {
+  platform: NodeJS.Platform;
+  accent?: string;
+  systemTheme?: SystemTheme;
+}
 
 export interface DropTarget {
   spaceId: string;
@@ -228,6 +241,18 @@ export const IPC = {
   DOWNLOAD_SHOW_IN_FINDER: 'arc:download-show-in-finder',
   DOWNLOAD_CANCEL: 'arc:download-cancel',
   DOWNLOAD_CLEAR_FINISHED: 'arc:download-clear-finished',
+
+  // History <-> Main
+  HISTORY_OPEN: 'arc:history-open',
+  HISTORY_GET_INIT: 'arc:history-get-init',
+  HISTORY_CHANGED: 'arc:history-changed',
+  HISTORY_OPEN_TAB: 'arc:history-open-tab',
+  HISTORY_SEARCH: 'arc:history-search',
+  HISTORY_SUGGEST: 'arc:history-suggest',
+  HISTORY_DELETE_ENTRIES: 'arc:history-delete-entries',
+  HISTORY_COUNT_RANGE: 'arc:history-count-range',
+  HISTORY_CLEAR_RANGE: 'arc:history-clear-range',
+  HISTORY_OPEN_URL: 'arc:history-open-url',
 
   // Tab Preload -> Main
   TAB_SWIPE_NAV: 'arc:tab-swipe-nav',
@@ -346,6 +371,7 @@ export interface SidebarBridge {
   showDownloadInFinder(id: string): Promise<void>;
   cancelDownload(id: string): Promise<void>;
   clearFinishedDownloads(): Promise<void>;
+  openHistoryTab(): Promise<void>;
 }
 
 export interface DownloadsBridge {
@@ -359,7 +385,20 @@ export interface DownloadsBridge {
   close(): Promise<void>;
 }
 
+export interface HistoryBridge {
+  getInit(): Promise<HistoryOpenPayload>;
+  onOpen(cb: (payload: HistoryOpenPayload) => void): () => void;
+  onChanged(cb: () => void): () => void;
+  search(params: HistorySearchParams): Promise<HistorySearchResult>;
+  deleteEntries(ids: number[]): Promise<number>;
+  countRange(range: HistoryClearRange): Promise<number>;
+  clearRange(range: HistoryClearRange): Promise<number>;
+  openUrl(url: string, options?: { background?: boolean }): Promise<void>;
+  copyUrl(url: string): Promise<void>;
+}
+
 export interface CommandBarBridge {
   onOpen(cb: (payload: CommandBarOpenPayload) => void): () => void;
   sendAction(action: CommandBarAction): Promise<void>;
+  searchHistory(query: string, limit?: number): Promise<HistorySuggestion[]>;
 }

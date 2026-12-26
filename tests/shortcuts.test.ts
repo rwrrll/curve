@@ -51,6 +51,24 @@ describe('matchShortcut', () => {
       matchShortcut(key({ key: 'j', code: 'KeyJ', meta: true }), 'darwin'),
       { kind: 'downloads' },
     );
+    assert.deepEqual(
+      matchShortcut(key({ key: 'y', code: 'KeyY', meta: true }), 'darwin'),
+      { kind: 'history' },
+    );
+    // Cmd+H on macOS is reserved for Hide App
+    assert.equal(
+      matchShortcut(key({ key: 'h', code: 'KeyH', meta: true }), 'darwin'),
+      null,
+    );
+    // Ctrl+H on Linux opens History
+    assert.deepEqual(
+      matchShortcut(key({ key: 'h', code: 'KeyH', control: true }), 'linux'),
+      { kind: 'history' },
+    );
+    assert.equal(
+      matchShortcut(key({ key: 'y', code: 'KeyY', control: true }), 'linux'),
+      null,
+    );
   });
 
   it('ignores keyUp and auto-repeat events', () => {

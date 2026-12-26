@@ -55,23 +55,35 @@
           aria-label="Suggestions"
         ></div>
 
-        <footer class="footer-bar" aria-hidden="true">
-          <span class="footer-hint">
-            <kbd>↑</kbd><kbd>↓</kbd>
-            <span>Navigate</span>
-          </span>
-          <span class="footer-hint">
-            <kbd>↵</kbd>
-            <span>Open</span>
-          </span>
-          <span class="footer-hint">
-            <kbd>Tab</kbd>
-            <span>Autocomplete</span>
-          </span>
-          <span class="footer-hint">
-            <kbd>Esc</kbd>
-            <span>Close</span>
-          </span>
+        <footer class="footer-bar">
+          <button
+            id="btn-footer-history"
+            class="footer-action-btn"
+            type="button"
+            tabindex="-1"
+            title="Open History"
+          >
+            <kbd id="footer-history-kbd">⌘Y</kbd>
+            <span>History</span>
+          </button>
+          <div class="footer-hints" aria-hidden="true">
+            <span class="footer-hint">
+              <kbd>↑</kbd><kbd>↓</kbd>
+              <span>Navigate</span>
+            </span>
+            <span class="footer-hint">
+              <kbd>↵</kbd>
+              <span>Open</span>
+            </span>
+            <span class="footer-hint">
+              <kbd>Tab</kbd>
+              <span>Autocomplete</span>
+            </span>
+            <span class="footer-hint">
+              <kbd>Esc</kbd>
+              <span>Close</span>
+            </span>
+          </div>
         </footer>
       </section>
     </div>
