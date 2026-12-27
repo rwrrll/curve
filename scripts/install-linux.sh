@@ -125,38 +125,33 @@ verify_sha256() {
   local shafile="$2"
   local tarball="$3"
 
+  local expected actual
+  expected="$(awk -v target="$tarball" '{
+    file = $2
+    sub(/^\*/, "", file)
+    if (file == target) { print tolower($1); exit }
+  }' "${dir}/${shafile}")"
+  if [[ ! "$expected" =~ ^[0-9a-f]{64}$ ]]; then
+    echo "error: valid SHA-256 entry for ${tarball} not found in ${shafile}." >&2
+    exit 1
+  fi
+
   if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$dir" && sha256sum -c "$shafile")
-    return
-  fi
-
-  if command -v shasum >/dev/null 2>&1; then
-    (cd "$dir" && shasum -a 256 -c "$shafile")
-    return
-  fi
-
-  if command -v openssl >/dev/null 2>&1; then
-    local expected actual
-    expected="$(awk -v target="$tarball" '{
-      file = $2
-      sub(/^\*/, "", file)
-      if (file == target) { print tolower($1); exit }
-    }' "${dir}/${shafile}")"
-    if [[ -z "$expected" ]]; then
-      echo "error: checksum entry for ${tarball} not found in ${shafile}." >&2
-      exit 1
-    fi
+    actual="$(sha256sum "${dir}/${tarball}" | awk '{print tolower($1)}')"
+  elif command -v shasum >/dev/null 2>&1; then
+    actual="$(shasum -a 256 "${dir}/${tarball}" | awk '{print tolower($1)}')"
+  elif command -v openssl >/dev/null 2>&1; then
     actual="$(openssl dgst -sha256 "${dir}/${tarball}" | awk '{print tolower($NF)}')"
-    if [[ "$actual" != "$expected" ]]; then
-      echo "error: SHA-256 checksum mismatch for ${tarball}." >&2
-      exit 1
-    fi
-    echo "${tarball}: OK"
-    return
+  else
+    echo "error: a SHA-256 verification tool (sha256sum, shasum, or openssl) is required to verify ${tarball}." >&2
+    exit 1
   fi
 
-  echo "error: a SHA-256 verification tool (sha256sum, shasum, or openssl) is required to verify ${tarball}." >&2
-  exit 1
+  if [[ "$actual" != "$expected" ]]; then
+    echo "error: SHA-256 checksum mismatch for ${tarball}." >&2
+    exit 1
+  fi
+  echo "${tarball}: OK"
 }
 
 install_user() {
