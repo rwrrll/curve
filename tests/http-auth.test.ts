@@ -48,8 +48,12 @@ describe('http-auth', () => {
     assert.equal(proxyInfo.insecure, false);
   });
 
-  it('sanitizes control characters and truncates overly long realms', () => {
+  it('sanitizes control characters, bidi overrides, zero-width chars, and truncates overly long realms', () => {
     assert.equal(sanitizeAuthRealm('Line 1\r\nFake Prompt\t\x00  Here'), 'Line 1 Fake Prompt Here');
+    assert.equal(
+      sanitizeAuthRealm('Safe\u202eEvil\u2066Hidden\u200b\ufeffRealm'),
+      'SafeEvilHiddenRealm',
+    );
     const longRealm = sanitizeAuthRealm('R'.repeat(200));
     assert.equal(longRealm.length, 120);
     assert.ok(longRealm.endsWith('…'));

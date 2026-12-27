@@ -1307,7 +1307,12 @@ export function updateTabMetadata(
   const loc = findItemLocation(state, tabId);
   const isUnpinned = loc?.section === 'unpinned';
 
-  const nextTitle = patch.title !== undefined ? patch.title : item.title;
+  const nextTitle =
+    patch.title !== undefined
+      ? patch.title.length > 512
+        ? patch.title.slice(0, 512)
+        : patch.title
+      : item.title;
   const nextFavicon = patch.favicon !== undefined ? patch.favicon : item.favicon;
   const shouldUpdateUrl = patch.url !== undefined && (isUnpinned || patch.updatePinnedUrl === true);
   const nextUrl = shouldUpdateUrl && patch.url !== undefined ? patch.url : item.url;

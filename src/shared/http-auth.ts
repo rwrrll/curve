@@ -23,6 +23,7 @@ const MAX_REALM_LENGTH = 120;
 
 export function sanitizeAuthRealm(realm: string): string {
   const cleaned = realm
+    .replace(/[\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]+/g, '')
     .replace(/[\u0000-\u001f\u007f]+/g, ' ')
     .replace(/\s+/g, ' ')
     .trim();

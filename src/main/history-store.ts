@@ -25,6 +25,13 @@ const DEFAULT_COALESCE_WINDOW_MS = 60_000;
 const DEFAULT_SEARCH_LIMIT = 150;
 const MAX_SEARCH_LIMIT = 500;
 const DELETE_BATCH_SIZE = 400;
+const MAX_STORED_TITLE_LENGTH = 512;
+
+function sanitizeStoredTitle(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (trimmed.length <= MAX_STORED_TITLE_LENGTH) return trimmed;
+  return `${trimmed.slice(0, MAX_STORED_TITLE_LENGTH - 1)}…`;
+}
 
 interface RawVisitRow {
   id: number | bigint;
@@ -113,7 +120,7 @@ export class HistoryStore {
     if (!isRecordableHistoryUrl(rawUrl)) return null;
 
     const visitedAt = Math.floor(input.visitedAt ?? Date.now());
-    const cleanTitle = (input.title ?? '').trim();
+    const cleanTitle = sanitizeStoredTitle(input.title);
     const cleanFavicon = sanitizeStoredFavicon(input.favicon);
 
     if (this.coalesceWindowMs > 0) {
@@ -168,7 +175,7 @@ export class HistoryStore {
     patch: { url?: string; title?: string; favicon?: string },
   ): boolean {
     if (this.closed || !Number.isInteger(visitId) || visitId <= 0) return false;
-    const cleanTitle = patch.title !== undefined ? patch.title.trim() : undefined;
+    const cleanTitle = patch.title !== undefined ? sanitizeStoredTitle(patch.title) : undefined;
     const cleanFavicon =
       patch.favicon !== undefined ? sanitizeStoredFavicon(patch.favicon) ?? undefined : undefined;
     if (!cleanTitle && !cleanFavicon) return false;
