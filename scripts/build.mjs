@@ -255,21 +255,6 @@ async function buildApp() {
     );
   }
 
-  if (fs.existsSync('scripts/migrate-arc-session.ts')) {
-    jobs.push(
-      esbuild.build({
-        entryPoints: ['scripts/migrate-arc-session.ts'],
-        outfile: 'dist/scripts/migrate-arc-session.js',
-        bundle: true,
-        platform: 'node',
-        format: 'cjs',
-        target: 'node22',
-        external: ['node:sqlite'],
-        sourcemap: true,
-      })
-    );
-  }
-
   await Promise.all(jobs);
 
   if (fs.existsSync('src/renderer')) {

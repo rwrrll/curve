@@ -60,7 +60,7 @@ const COOKIE_IMPORT_BATCH_SIZE = 64;
 
 function getArcKeychainPassword(): string {
   const out = execFileSync(
-    'security',
+    '/usr/bin/security',
     ['find-generic-password', '-w', '-s', 'Arc Safe Storage', '-a', 'Arc'],
     { encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] }
   );
