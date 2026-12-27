@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import {
+  dialog,
   Notification,
   session,
   shell,
@@ -8,14 +9,18 @@ import {
   type DownloadItem,
   type Event,
   type Session,
+  type WebContents,
 } from 'electron';
 import {
   clearFinishedDownloads,
   computeDockProgress,
+  isDangerousDownloadFilename,
+  tryConsumeDownloadRateLimit,
   upsertDownload,
   type DownloadRecord,
   type DownloadStatus,
 } from '../shared/downloads';
+import { normalizePermissionOrigin } from '../shared/permissions';
 
 const PROGRESS_THROTTLE_MS = 120;
 
@@ -25,12 +30,54 @@ export class DownloadManager {
   private targetSession: Session;
   private downloads: DownloadRecord[] = [];
   private readonly activeItems = new Map<string, DownloadItem>();
+  private readonly downloadTimestampsByOrigin = new Map<string, number[]>();
   private attached = false;
-  private readonly handleWillDownload = (_event: Event, item: DownloadItem): void => {
+  private readonly handleWillDownload = (
+    _event: Event,
+    item: DownloadItem,
+    webContents: WebContents,
+  ): void => {
     const id = crypto.randomUUID();
+    const filename = item.getFilename() || 'download';
+    const sourceOrigin =
+      normalizePermissionOrigin(webContents?.getURL?.()) ??
+      normalizePermissionOrigin(item.getURLChain()?.[0]) ??
+      normalizePermissionOrigin(item.getURL()) ??
+      'unknown';
+
+    const now = Date.now();
+    const originTimestamps = this.downloadTimestampsByOrigin.get(sourceOrigin) ?? [];
+    const withinRateLimit = tryConsumeDownloadRateLimit(originTimestamps, now);
+    this.downloadTimestampsByOrigin.set(sourceOrigin, originTimestamps);
+    const isDangerous = isDangerousDownloadFilename(filename);
+
+    if (!withinRateLimit || isDangerous) {
+      item.pause();
+      void this.confirmIncomingDownload(sourceOrigin, filename, {
+        rateLimited: !withinRateLimit,
+        dangerous: isDangerous,
+      }).then((allowed) => {
+        if (!allowed) {
+          try {
+            item.cancel();
+          } catch {
+            // Ignore if already finished/cancelled
+          }
+          return;
+        }
+        try {
+          if (item.isPaused()) {
+            item.resume();
+          }
+        } catch {
+          // Ignore if already finished
+        }
+      });
+    }
+
     this.activeItems.set(id, item);
 
-    const startedAt = Date.now();
+    const startedAt = now;
     let lastEmit = 0;
 
     const makeRecord = (status: DownloadStatus, completedAt?: number): DownloadRecord => ({
@@ -132,7 +179,79 @@ export class DownloadManager {
   openFile(id: string): void {
     const record = this.downloads.find((d) => d.id === id);
     if (!record?.savePath || !fs.existsSync(record.savePath)) return;
+    if (isDangerousDownloadFilename(record.filename)) {
+      void this.confirmOpenDangerousFile(record);
+      return;
+    }
     void shell.openPath(record.savePath);
+  }
+
+  private async showDialog(
+    opts: Electron.MessageBoxOptions,
+  ): Promise<Electron.MessageBoxReturnValue> {
+    const win = this.getWindow();
+    return win && !win.isDestroyed() ? dialog.showMessageBox(win, opts) : dialog.showMessageBox(opts);
+  }
+
+  private async confirmIncomingDownload(
+    sourceOrigin: string,
+    filename: string,
+    reasons: { rateLimited: boolean; dangerous: boolean },
+  ): Promise<boolean> {
+    try {
+      const title = reasons.dangerous ? 'Potentially Dangerous Download' : 'Multiple Downloads Detected';
+      const message = reasons.dangerous
+        ? `Keep "${filename}"?`
+        : `${sourceOrigin} is attempting to download multiple files.`;
+      const details: string[] = [];
+      if (reasons.dangerous) {
+        details.push(
+          `Source: ${sourceOrigin}`,
+          'This file type can run code or install software on your computer. Only download files from sources you trust.',
+        );
+      } else {
+        details.push(`File: ${filename}`, 'Allow this additional automatic download?');
+      }
+      if (reasons.rateLimited && reasons.dangerous) {
+        details.push('This site also initiated multiple downloads in a short period.');
+      }
+
+      const res = await this.showDialog({
+        type: 'warning',
+        title,
+        message,
+        detail: details.join('\n\n'),
+        buttons: ['Cancel', 'Download'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      return res.response === 1;
+    } catch {
+      return false;
+    }
+  }
+
+  private async confirmOpenDangerousFile(record: DownloadRecord): Promise<void> {
+    try {
+      const revealLabel = process.platform === 'darwin' ? 'Reveal in Finder' : 'Show in Folder';
+      const res = await this.showDialog({
+        type: 'warning',
+        title: 'Open Executable or Installer?',
+        message: `Open "${record.filename}"?`,
+        detail:
+          'This file type can run code or install software on your computer. Only open files from sources you trust.',
+        buttons: ['Cancel', revealLabel, 'Open Anyway'],
+        defaultId: 0,
+        cancelId: 0,
+      });
+      if (res.response === 1) {
+        shell.showItemInFolder(record.savePath);
+      } else if (res.response === 2 && fs.existsSync(record.savePath)) {
+        void shell.openPath(record.savePath);
+      }
+    } catch {
+      // Ignore dialog errors
+    }
   }
 
   showInFinder(id: string): void {

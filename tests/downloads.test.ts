@@ -4,6 +4,8 @@ import {
   clearFinishedDownloads,
   computeDockProgress,
   formatBytes,
+  isDangerousDownloadFilename,
+  tryConsumeDownloadRateLimit,
   upsertDownload,
   type DownloadRecord,
 } from '../src/shared/downloads';
@@ -72,5 +74,29 @@ describe('downloads helpers', () => {
       activeOnly.map((d) => d.id),
       ['3'],
     );
+  });
+
+  it('detects executable/installer download filenames and ignores benign document types', () => {
+    assert.equal(isDangerousDownloadFilename('Curve-0.1.15.dmg'), true);
+    assert.equal(isDangerousDownloadFilename('installer.PKG'), true);
+    assert.equal(isDangerousDownloadFilename('setup.command'), true);
+    assert.equal(isDangerousDownloadFilename('run.sh '), true);
+    assert.equal(isDangerousDownloadFilename('payload.exe.'), true);
+    assert.equal(isDangerousDownloadFilename('launcher.desktop'), true);
+    assert.equal(isDangerousDownloadFilename('Curve.AppImage'), true);
+    assert.equal(isDangerousDownloadFilename('report.pdf'), false);
+    assert.equal(isDangerousDownloadFilename('photo.png'), false);
+    assert.equal(isDangerousDownloadFilename('archive.tar.gz'), false);
+    assert.equal(isDangerousDownloadFilename('README'), false);
+  });
+
+  it('rate-limits bursts of automatic downloads per origin', () => {
+    const timestamps: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal(tryConsumeDownloadRateLimit(timestamps, 1_000 + i * 100, 15_000, 5), true);
+    }
+    assert.equal(tryConsumeDownloadRateLimit(timestamps, 2_000, 15_000, 5), false);
+    // Allowed again once window expires
+    assert.equal(tryConsumeDownloadRateLimit(timestamps, 17_000, 15_000, 5), true);
   });
 });
