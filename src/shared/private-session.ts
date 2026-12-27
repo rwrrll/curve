@@ -1,3 +1,4 @@
+import { parse as parseTld } from 'tldts';
 import type { Space, WorkspaceState } from './types';
 import { DEFAULT_SEARCH_ENGINE } from './url-utils';
 
@@ -25,7 +26,121 @@ export function isEphemeralPartition(partition: string): boolean {
 
 const ALLOWED_FAVICON_MIME_RE =
   /^image\/(?:png|jpeg|jpg|gif|webp|avif|svg\+xml|x-icon|vnd\.microsoft\.icon|bmp|apng)$/i;
-export const MAX_ISOLATED_FAVICON_BYTES = 256 * 1024;
+export const MAX_ISOLATED_FAVICON_BYTES = 64 * 1024;
+
+export function isPrivateOrLoopbackHost(rawHost: string): boolean {
+  const host = rawHost.trim().toLowerCase().replace(/^\[|\]$/g, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host === '0.0.0.0' ||
+    host === '::' ||
+    host === '::1'
+  ) {
+    return true;
+  }
+
+  // IPv4-mapped IPv6 (e.g. ::ffff:127.0.0.1 or ::ffff:7f00:1)
+  if (host.startsWith('::ffff:')) {
+    const mapped = host.slice('::ffff:'.length);
+    if (mapped.includes('.')) {
+      return isPrivateOrLoopbackHost(mapped);
+    }
+    const hexParts = mapped.split(':');
+    if (hexParts.length === 2) {
+      const hi = Number.parseInt(hexParts[0] ?? '', 16);
+      const lo = Number.parseInt(hexParts[1] ?? '', 16);
+      if (Number.isInteger(hi) && Number.isInteger(lo)) {
+        return isPrivateOrLoopbackHost(
+          `${(hi >> 8) & 0xff}.${hi & 0xff}.${(lo >> 8) & 0xff}.${lo & 0xff}`,
+        );
+      }
+    }
+    return true;
+  }
+
+  // IPv6 Unique Local (fc00::/7) and Link-Local (fe80::/10)
+  if (host.includes(':')) {
+    const firstHextet = Number.parseInt(host.split(':')[0] || '0', 16);
+    if (!Number.isInteger(firstHextet)) return true;
+    if ((firstHextet & 0xfe00) === 0xfc00) return true; // fc00::/7
+    if ((firstHextet & 0xffc0) === 0xfe80) return true; // fe80::/10
+    return false;
+  }
+
+  // IPv4 literals
+  const v4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+  if (v4) {
+    const a = Number(v4[1]);
+    const b = Number(v4[2]);
+    if (a === 0 || a === 10 || a === 127) return true;
+    if (a === 169 && b === 254) return true; // link-local / cloud metadata
+    if (a === 172 && b >= 16 && b <= 31) return true;
+    if (a === 192 && b === 168) return true;
+    if (a === 100 && b >= 64 && b <= 127) return true; // CGNAT
+    return false;
+  }
+
+  return false;
+}
+
+/**
+ * Validates whether a main-process favicon fetch is permitted for a given tab URL:
+ * - http(s) only, no control chars
+ * - no HTTPS -> HTTP mixed-content downgrade
+ * - loopback/private/link-local targets allowed ONLY when exact same origin as tabUrl
+ * - public targets restricted to same origin or same registrable domain (eTLD+1)
+ */
+export function isAllowedFaviconFetchUrl(faviconUrl: string, tabUrl: string): boolean {
+  if (
+    !faviconUrl ||
+    !tabUrl ||
+    /[\u0000-\u001f\u007f]/.test(faviconUrl) ||
+    /[\u0000-\u001f\u007f]/.test(tabUrl)
+  ) {
+    return false;
+  }
+
+  let fav: URL;
+  let tab: URL;
+  try {
+    fav = new URL(faviconUrl.trim());
+    tab = new URL(tabUrl.trim());
+  } catch {
+    return false;
+  }
+
+  if (
+    (fav.protocol !== 'http:' && fav.protocol !== 'https:') ||
+    (tab.protocol !== 'http:' && tab.protocol !== 'https:')
+  ) {
+    return false;
+  }
+
+  // Never downgrade an HTTPS page to a plaintext HTTP favicon fetch
+  if (tab.protocol === 'https:' && fav.protocol === 'http:') {
+    return false;
+  }
+
+  if (fav.origin === tab.origin) {
+    return true;
+  }
+
+  // Never allow cross-origin fetches to loopback, link-local, or private network hosts
+  if (isPrivateOrLoopbackHost(fav.hostname)) {
+    return false;
+  }
+
+  const favTld = parseTld(fav.hostname, { allowPrivateDomains: true });
+  const tabTld = parseTld(tab.hostname, { allowPrivateDomains: true });
+  if (!favTld.domain || !tabTld.domain || favTld.isIp || tabTld.isIp) {
+    return false;
+  }
+
+  return favTld.domain === tabTld.domain;
+}
 
 export function normalizeFaviconMimeType(contentType: string | null | undefined): string | null {
   if (!contentType) return null;

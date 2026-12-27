@@ -4,6 +4,7 @@ import {
   normalizePermissionOrigin,
   PermissionPolicyStore,
   PROMPTABLE_PERMISSION_LABELS,
+  validateExternalProtocolUrl,
 } from '../shared/permissions';
 
 export interface PermissionController {
@@ -65,7 +66,33 @@ export function installSessionPermissionHandlers(
     return promptPromise;
   };
 
+  const promptExternalProtocol = async (
+    origin: string,
+    displayUrl: string,
+  ): Promise<boolean> => {
+    try {
+      const win = getWindow();
+      const opts: Electron.MessageBoxOptions = {
+        type: 'question',
+        title: 'Open External Link',
+        message: `${origin} wants to open an external application`,
+        detail: `${displayUrl}\n\nThis will only be allowed once and is not saved.`,
+        buttons: ['Cancel', 'Open'],
+        defaultId: 0,
+        cancelId: 0,
+      };
+      const res =
+        win && !win.isDestroyed()
+          ? await dialog.showMessageBox(win, opts)
+          : await dialog.showMessageBox(opts);
+      return res.response === 1;
+    } catch {
+      return false;
+    }
+  };
+
   ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
+    if (permission === 'openExternal') return false;
     return store.check(requestingOrigin, permission, details?.mediaType);
   });
 
@@ -74,6 +101,28 @@ export function installSessionPermissionHandlers(
     const origin = normalizePermissionOrigin(rawUrl);
     if (!origin) {
       callback(false);
+      return;
+    }
+
+    // Handle openExternal strictly: main frame only, allowlisted safe schemes (mailto:/tel:) only,
+    // explicit URL display, and never persisted across requests.
+    if (permission === 'openExternal') {
+      if (details.isMainFrame !== true) {
+        callback(false);
+        return;
+      }
+      const externalUrl =
+        'externalURL' in details && typeof details.externalURL === 'string'
+          ? details.externalURL
+          : undefined;
+      const validated = validateExternalProtocolUrl(externalUrl);
+      if (!validated) {
+        callback(false);
+        return;
+      }
+      void promptExternalProtocol(origin, validated.displayUrl).then((allowed) =>
+        callback(allowed),
+      );
       return;
     }
 

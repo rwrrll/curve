@@ -9,9 +9,16 @@ import {
   type Session,
   type WebContents,
 } from 'electron';
-import { HISTORY_URL, isHistoryUrl, isRecordableHistoryUrl } from '../shared/history';
+import { HISTORY_URL, isHistoryUrl } from '../shared/history';
+import {
+  evaluatePopupRequest,
+  normalizePermissionOrigin,
+  tryConsumePopupRateLimit,
+  type FrameActivationState,
+} from '../shared/permissions';
 import {
   MAX_ISOLATED_FAVICON_BYTES,
+  isAllowedFaviconFetchUrl,
   isSafeInlineFaviconDataUri,
   normalizeFaviconMimeType,
   readBoundedStream,
@@ -69,32 +76,83 @@ const VIEW_BORDER_RADIUS = 10;
 const VIEW_BACKGROUND_COLOR = '#ffffff';
 const HISTORY_BACKGROUND_COLOR = '#13151a';
 const FAVICON_FETCH_TIMEOUT_MS = 5000;
+const FAVICON_MAX_REDIRECTS = 2;
+const FAVICON_MIN_INTERVAL_MS = 1000;
+
+const ALLOWED_SUBFRAME_PROTOCOLS: Record<string, true> = {
+  'http:': true,
+  'https:': true,
+  'blob:': true,
+};
+
+function isAllowedSubframeUrl(rawUrl: string): boolean {
+  if (!rawUrl || /[\u0000-\u001f\u007f]/.test(rawUrl)) return false;
+  const trimmed = rawUrl.trim();
+  const lower = trimmed.toLowerCase();
+  if (lower === 'about:blank' || lower === 'about:srcdoc') return true;
+  try {
+    const parsed = new URL(trimmed);
+    return Boolean(ALLOWED_SUBFRAME_PROTOCOLS[parsed.protocol]);
+  } catch {
+    return false;
+  }
+}
 
 async function fetchIsolatedFaviconDataUri(
   ses: Session,
   rawUrl: string,
+  tabUrl: string,
+  controller: AbortController,
 ): Promise<string | null> {
   const trimmed = rawUrl.trim();
   if (!trimmed) return null;
   if (trimmed.toLowerCase().startsWith('data:')) {
     return isSafeInlineFaviconDataUri(trimmed) ? trimmed : null;
   }
-  if (!isRecordableHistoryUrl(trimmed)) return null;
+  if (!isAllowedFaviconFetchUrl(trimmed, tabUrl)) return null;
 
-  const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), FAVICON_FETCH_TIMEOUT_MS);
 
   try {
-    const res = await ses.fetch(trimmed, {
-      credentials: 'include',
-      redirect: 'follow',
-      signal: controller.signal,
-    });
-    if (!res.ok) {
-      controller.abort();
-      return null;
+    let currentUrl = trimmed;
+    let res: Awaited<ReturnType<Session['fetch']>> | null = null;
+
+    for (let hop = 0; hop <= FAVICON_MAX_REDIRECTS; hop += 1) {
+      res = await ses.fetch(currentUrl, {
+        credentials: 'omit',
+        redirect: 'manual',
+        signal: controller.signal,
+      });
+
+      if (res.status >= 300 && res.status < 400) {
+        const location = res.headers.get('location');
+        try {
+          await res.body?.cancel();
+        } catch {
+          // Ignore cancel errors
+        }
+        if (!location || hop === FAVICON_MAX_REDIRECTS) {
+          controller.abort();
+          return null;
+        }
+        let nextUrl: string;
+        try {
+          nextUrl = new URL(location, currentUrl).href;
+        } catch {
+          controller.abort();
+          return null;
+        }
+        if (!isAllowedFaviconFetchUrl(nextUrl, tabUrl)) {
+          controller.abort();
+          return null;
+        }
+        currentUrl = nextUrl;
+        continue;
+      }
+      break;
     }
-    if (res.url && !isRecordableHistoryUrl(res.url)) {
+
+    if (!res || !res.ok) {
       controller.abort();
       return null;
     }
@@ -104,7 +162,7 @@ async function fetchIsolatedFaviconDataUri(
       const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
       if (
         (contentType === '' || contentType.startsWith('application/octet-stream')) &&
-        /\.ico(?:$|[?#])/i.test(res.url || trimmed)
+        /\.ico(?:$|[?#])/i.test(currentUrl)
       ) {
         mime = 'image/x-icon';
       } else {
@@ -140,6 +198,8 @@ export class ViewManager {
   private readonly runtime = new Map<string, TabRuntimeState>();
   private readonly lastActiveAt = new Map<string, number>();
   private readonly faviconFetchSeq = new Map<string, number>();
+  private readonly faviconAbortControllers = new Map<string, AbortController>();
+  private readonly lastFaviconFetch = new Map<string, { url: string; at: number }>();
   private lruOrder: string[] = [];
   private activeTabId: string | null = null;
   private mountedView: WebContentsView | null = null;
@@ -485,6 +545,11 @@ export class ViewManager {
       }
     }
 
+    for (const ctrl of this.faviconAbortControllers.values()) {
+      ctrl.abort();
+    }
+    this.faviconAbortControllers.clear();
+    this.lastFaviconFetch.clear();
     this.views.clear();
     this.viewKind.clear();
     this.runtime.clear();
@@ -563,6 +628,7 @@ export class ViewManager {
         contextIsolation: true,
         nodeIntegration: false,
         sandbox: true,
+        safeDialogs: true,
         spellcheck: true,
         backgroundThrottling: true,
       },
@@ -732,36 +798,55 @@ export class ViewManager {
     });
 
     wc.on('page-favicon-updated', (_event, favicons) => {
-      const favicon = favicons[0];
-      if (!favicon) return;
+      const favicon = favicons[0]?.trim();
+      if (!favicon || wc.isDestroyed()) return;
+      const tabUrl = wc.getURL();
+      if (!tabUrl) return;
 
-      // Always fetch favicons once via this tab's own Session with strict size/time bounds
-      // and cache as inline data: URIs so browser chrome never makes remote requests or
-      // triggers repeated tracking GETs on startup/re-renders.
+      const now = Date.now();
+      const prev = this.lastFaviconFetch.get(tabId);
+      if (prev && (prev.url === favicon || now - prev.at < FAVICON_MIN_INTERVAL_MS)) {
+        return;
+      }
+      this.lastFaviconFetch.set(tabId, { url: favicon, at: now });
+
+      // Abort any previous in-flight favicon fetch for this tab before starting a new one
+      this.faviconAbortControllers.get(tabId)?.abort();
+      const controller = new AbortController();
+      this.faviconAbortControllers.set(tabId, controller);
+
+      // Always fetch favicons once without credentials, restricting redirects/hosts,
+      // and inline as data: URIs so browser chrome never triggers remote GETs.
       const seq = (this.faviconFetchSeq.get(tabId) ?? 0) + 1;
       this.faviconFetchSeq.set(tabId, seq);
       const generation = this.sessionGeneration;
       const ses = this.tabSession;
 
-      void fetchIsolatedFaviconDataUri(ses, favicon).then((dataUri) => {
-        if (!dataUri) return;
-        if (
-          this.sessionGeneration !== generation ||
-          this.faviconFetchSeq.get(tabId) !== seq ||
-          this.views.get(tabId) !== view ||
-          wc.isDestroyed()
-        ) {
-          return;
-        }
-        if (patchRuntime({ favicon: dataUri })) {
-          this.callbacks.onTabMetadataUpdate(tabId, { favicon: dataUri });
-          const committedUrl = wc.isDestroyed() ? '' : wc.getURL();
-          if (committedUrl) {
-            this.callbacks.onHistoryMetadata?.(tabId, { url: committedUrl, favicon: dataUri });
+      void fetchIsolatedFaviconDataUri(ses, favicon, tabUrl, controller)
+        .then((dataUri) => {
+          if (!dataUri) return;
+          if (
+            this.sessionGeneration !== generation ||
+            this.faviconFetchSeq.get(tabId) !== seq ||
+            this.views.get(tabId) !== view ||
+            wc.isDestroyed()
+          ) {
+            return;
           }
-          this.callbacks.onRuntimeChange();
-        }
-      });
+          if (patchRuntime({ favicon: dataUri })) {
+            this.callbacks.onTabMetadataUpdate(tabId, { favicon: dataUri });
+            const committedUrl = wc.isDestroyed() ? '' : wc.getURL();
+            if (committedUrl) {
+              this.callbacks.onHistoryMetadata?.(tabId, { url: committedUrl, favicon: dataUri });
+            }
+            this.callbacks.onRuntimeChange();
+          }
+        })
+        .finally(() => {
+          if (this.faviconAbortControllers.get(tabId) === controller) {
+            this.faviconAbortControllers.delete(tabId);
+          }
+        });
     });
 
     wc.on('media-started-playing', () => {
@@ -794,7 +879,27 @@ export class ViewManager {
       }
     });
 
-    let lastUserActivationAt = 0;
+    wc.on('will-frame-navigate', (details) => {
+      if (!details.isMainFrame && !isAllowedSubframeUrl(details.url)) {
+        details.preventDefault();
+      }
+    });
+
+    let lastActivation: FrameActivationState | null = null;
+    const popupTimestamps: number[] = [];
+    let pendingPopupPrompt = false;
+
+    const getFocusedFrameInfo = (): { origin: string | null; frameId: number | null } => {
+      try {
+        const frame = wc.focusedFrame ?? wc.mainFrame;
+        if (!frame) return { origin: normalizePermissionOrigin(wc.getURL()), frameId: null };
+        const origin = normalizePermissionOrigin(frame.origin) ?? normalizePermissionOrigin(frame.url);
+        return { origin, frameId: frame.frameTreeNodeId };
+      } catch {
+        return { origin: normalizePermissionOrigin(wc.getURL()), frameId: null };
+      }
+    };
+
     wc.on('input-event', (_event, inputEvent) => {
       const t = inputEvent.type;
       if (
@@ -805,30 +910,56 @@ export class ViewManager {
         t === 'gestureTap' ||
         t === 'touchEnd'
       ) {
-        lastUserActivationAt = Date.now();
+        const focused = getFocusedFrameInfo();
+        lastActivation = {
+          at: Date.now(),
+          frameOrigin: focused.origin,
+          frameId: focused.frameId,
+        };
       }
     });
 
-    wc.setWindowOpenHandler(({ url, disposition }) => {
+    wc.setWindowOpenHandler(({ url, disposition, referrer }) => {
       if (!url || !isAllowedTabUrl(url)) {
         return { action: 'deny' };
       }
-      const hasUserActivation = Date.now() - lastUserActivationAt <= 1000;
+      const now = Date.now();
+      const focused = getFocusedFrameInfo();
+      const evaluation = evaluatePopupRequest({
+        now,
+        lastActivation,
+        referrerUrl: referrer?.url,
+        focusedFrameOrigin: focused.origin,
+        focusedFrameId: focused.frameId,
+        topLevelUrl: wc.getURL(),
+      });
       const activate = disposition !== 'background-tab';
-      if (hasUserActivation) {
-        lastUserActivationAt = 0;
-        this.callbacks.onOpenNewTab(url, activate);
+
+      if (evaluation.hasMatchingFrameActivation) {
+        lastActivation = null;
+        if (tryConsumePopupRateLimit(popupTimestamps, now)) {
+          this.callbacks.onOpenNewTab(url, activate);
+        }
         return { action: 'deny' };
       }
 
-      // Unsolicited popup (no recent user gesture): default-deny unless per-origin approved
-      const sourceUrl = wc.getURL();
-      if (sourceUrl && this.callbacks.onRequestPopupPermission) {
-        void this.callbacks.onRequestPopupPermission(sourceUrl).then((allowed) => {
-          if (allowed && !wc.isDestroyed()) {
-            this.callbacks.onOpenNewTab(url, activate);
-          }
-        });
+      // Unsolicited or cross-frame popup: rate-limit and attribute prompt to the requesting frame's origin
+      if (
+        !pendingPopupPrompt &&
+        evaluation.requestingOrigin &&
+        this.callbacks.onRequestPopupPermission
+      ) {
+        pendingPopupPrompt = true;
+        void this.callbacks
+          .onRequestPopupPermission(evaluation.requestingOrigin)
+          .then((allowed) => {
+            if (allowed && !wc.isDestroyed() && tryConsumePopupRateLimit(popupTimestamps, Date.now())) {
+              this.callbacks.onOpenNewTab(url, activate);
+            }
+          })
+          .finally(() => {
+            pendingPopupPrompt = false;
+          });
       }
       return { action: 'deny' };
     });
@@ -865,7 +996,7 @@ export class ViewManager {
         },
       ];
 
-      if (params.linkURL) {
+      if (params.linkURL && isAllowedTabUrl(params.linkURL)) {
         const linkUrl = params.linkURL;
         template.push(
           { type: 'separator' },
@@ -990,6 +1121,9 @@ export class ViewManager {
   private disposeTab(tabId: string): boolean {
     const view = this.views.get(tabId);
     const hadRuntime = this.runtime.delete(tabId);
+    this.faviconAbortControllers.get(tabId)?.abort();
+    this.faviconAbortControllers.delete(tabId);
+    this.lastFaviconFetch.delete(tabId);
     this.views.delete(tabId);
     this.viewKind.delete(tabId);
     this.lastActiveAt.delete(tabId);

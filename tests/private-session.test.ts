@@ -5,7 +5,9 @@ import {
   createPrivatePartitionName,
   createPrivateUiPartitionName,
   createPrivateWorkspaceState,
+  isAllowedFaviconFetchUrl,
   isEphemeralPartition,
+  isPrivateOrLoopbackHost,
   isSafeInlineFaviconDataUri,
   normalizeFaviconMimeType,
   readBoundedStream,
@@ -42,6 +44,66 @@ describe('private-session helpers', () => {
     );
     assert.equal(isSafeInlineFaviconDataUri('data:text/html,<script>alert(1)</script>'), false);
     assert.equal(isSafeInlineFaviconDataUri('https://example.com/favicon.ico'), false);
+  });
+
+  it('detects private/loopback/link-local hosts and guards favicon fetches against SSRF & downgrades', () => {
+    assert.equal(isPrivateOrLoopbackHost('localhost'), true);
+    assert.equal(isPrivateOrLoopbackHost('app.localhost'), true);
+    assert.equal(isPrivateOrLoopbackHost('printer.local'), true);
+    assert.equal(isPrivateOrLoopbackHost('127.0.0.1'), true);
+    assert.equal(isPrivateOrLoopbackHost('10.0.0.1'), true);
+    assert.equal(isPrivateOrLoopbackHost('172.16.5.1'), true);
+    assert.equal(isPrivateOrLoopbackHost('192.168.1.10'), true);
+    assert.equal(isPrivateOrLoopbackHost('169.254.169.254'), true);
+    assert.equal(isPrivateOrLoopbackHost('100.64.0.1'), true);
+    assert.equal(isPrivateOrLoopbackHost('::1'), true);
+    assert.equal(isPrivateOrLoopbackHost('[::1]'), true);
+    assert.equal(isPrivateOrLoopbackHost('fc00::1'), true);
+    assert.equal(isPrivateOrLoopbackHost('fe80::1'), true);
+    assert.equal(isPrivateOrLoopbackHost('::ffff:127.0.0.1'), true);
+    assert.equal(isPrivateOrLoopbackHost('::ffff:7f00:1'), true);
+    assert.equal(isPrivateOrLoopbackHost('example.com'), false);
+    assert.equal(isPrivateOrLoopbackHost('1.1.1.1'), false);
+
+    // Same-origin (including localhost dev servers) allowed
+    assert.equal(
+      isAllowedFaviconFetchUrl('http://127.0.0.1:3000/favicon.ico', 'http://127.0.0.1:3000/app'),
+      true,
+    );
+    assert.equal(
+      isAllowedFaviconFetchUrl('https://cdn.example.com/icon.png', 'https://app.example.com/page'),
+      true,
+    );
+
+    // Cross-origin SSRF to loopback/private/metadata blocked
+    assert.equal(
+      isAllowedFaviconFetchUrl('http://127.0.0.1:8080/admin', 'https://evil.example/'),
+      false,
+    );
+    assert.equal(
+      isAllowedFaviconFetchUrl('http://127.0.0.1:8080/admin', 'http://evil.example/'),
+      false,
+    );
+    assert.equal(
+      isAllowedFaviconFetchUrl('http://169.254.169.254/latest/meta-data/', 'http://evil.example/'),
+      false,
+    );
+    assert.equal(
+      isAllowedFaviconFetchUrl('http://127.0.0.1:8081/other', 'http://127.0.0.1:8080/'),
+      false,
+    );
+
+    // HTTPS -> HTTP downgrade blocked even on same site
+    assert.equal(
+      isAllowedFaviconFetchUrl('http://example.com/favicon.ico', 'https://example.com/'),
+      false,
+    );
+
+    // Arbitrary third-party origin blocked
+    assert.equal(
+      isAllowedFaviconFetchUrl('https://tracker.other.example/pixel.png', 'https://example.com/'),
+      false,
+    );
   });
 
   it('enforces byte limits while streaming and cancels oversized streams immediately', async () => {

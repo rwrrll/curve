@@ -15,13 +15,46 @@ export const PROMPTABLE_PERMISSION_LABELS: Record<string, string> = {
   'clipboard-read': 'read from your clipboard',
   'clipboard-sanitized-write': 'write to your clipboard',
   'display-capture': 'share your screen',
-  openExternal: 'open an external application',
   hid: 'connect to HID devices',
   serial: 'connect to serial ports',
   usb: 'connect to USB devices',
   'window-management': 'manage windows across displays',
   popups: 'open pop-up windows',
 };
+
+const ALLOWED_EXTERNAL_PROTOCOLS: Record<string, true> = {
+  'mailto:': true,
+  'tel:': true,
+};
+const MAX_EXTERNAL_URL_DISPLAY = 200;
+
+/**
+ * Validates an external protocol URL requested via `openExternal`.
+ * Only explicitly allowlisted safe protocols (`mailto:`, `tel:`) are permitted,
+ * and control/bidi characters are rejected.
+ */
+export function validateExternalProtocolUrl(
+  rawUrl: string | undefined,
+): { url: string; displayUrl: string } | null {
+  if (!rawUrl || /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(rawUrl)) {
+    return null;
+  }
+  const trimmed = rawUrl.trim();
+  if (!trimmed || trimmed.length > 2048) return null;
+  try {
+    const parsed = new URL(trimmed);
+    if (!ALLOWED_EXTERNAL_PROTOCOLS[parsed.protocol]) {
+      return null;
+    }
+    const displayUrl =
+      trimmed.length > MAX_EXTERNAL_URL_DISPLAY
+        ? `${trimmed.slice(0, MAX_EXTERNAL_URL_DISPLAY - 1)}…`
+        : trimmed;
+    return { url: trimmed, displayUrl };
+  } catch {
+    return null;
+  }
+}
 
 export function normalizePermissionOrigin(rawUrl: string | undefined): string | null {
   if (!rawUrl) return null;
@@ -136,4 +169,89 @@ export function describePermission(permission: string, mediaTypes?: readonly str
     if (hasAudio) return 'use your microphone';
   }
   return PROMPTABLE_PERMISSION_LABELS[permission] ?? `use the "${permission}" permission`;
+}
+
+export interface FrameActivationState {
+  at: number;
+  frameOrigin: string | null;
+  frameId: number | null;
+}
+
+export interface PopupRequestInput {
+  now: number;
+  lastActivation: FrameActivationState | null;
+  referrerUrl?: string;
+  focusedFrameOrigin?: string | null;
+  focusedFrameId?: number | null;
+  topLevelUrl?: string;
+  activationWindowMs?: number;
+}
+
+export interface PopupEvaluationResult {
+  requestingOrigin: string | null;
+  hasMatchingFrameActivation: boolean;
+}
+
+export const POPUP_ACTIVATION_WINDOW_MS = 1000;
+export const POPUP_RATE_LIMIT_WINDOW_MS = 10_000;
+export const POPUP_RATE_LIMIT_MAX = 3;
+
+/**
+ * Evaluates a popup (`window.open` / `target=_blank`) request using frame-level
+ * origin attribution and activation matching so a cross-origin iframe cannot
+ * ride a recent click in the top-level document and prompts name the requesting frame.
+ */
+export function evaluatePopupRequest(input: PopupRequestInput): PopupEvaluationResult {
+  const windowMs = input.activationWindowMs ?? POPUP_ACTIVATION_WINDOW_MS;
+  const referrerOrigin = normalizePermissionOrigin(input.referrerUrl);
+  const focusedOrigin = normalizePermissionOrigin(input.focusedFrameOrigin ?? undefined);
+  const topLevelOrigin = normalizePermissionOrigin(input.topLevelUrl);
+
+  // Attribute the popup to the requesting frame's origin when available
+  const requestingOrigin = referrerOrigin ?? focusedOrigin ?? topLevelOrigin;
+
+  const act = input.lastActivation;
+  if (!act || !act.frameOrigin || input.now - act.at > windowMs || input.now < act.at) {
+    return { requestingOrigin, hasMatchingFrameActivation: false };
+  }
+
+  // If the referrer identifies a different origin than the clicked frame, reject activation
+  if (referrerOrigin && referrerOrigin !== act.frameOrigin) {
+    return { requestingOrigin, hasMatchingFrameActivation: false };
+  }
+
+  // If the currently focused frame changed since the input event, reject activation
+  if (
+    input.focusedFrameId !== undefined &&
+    input.focusedFrameId !== null &&
+    act.frameId !== null &&
+    input.focusedFrameId !== act.frameId
+  ) {
+    return { requestingOrigin, hasMatchingFrameActivation: false };
+  }
+
+  if (focusedOrigin && focusedOrigin !== act.frameOrigin) {
+    return { requestingOrigin, hasMatchingFrameActivation: false };
+  }
+
+  return {
+    requestingOrigin,
+    hasMatchingFrameActivation: requestingOrigin !== null && requestingOrigin === act.frameOrigin,
+  };
+}
+
+export function tryConsumePopupRateLimit(
+  timestamps: number[],
+  now: number,
+  windowMs = POPUP_RATE_LIMIT_WINDOW_MS,
+  maxPopups = POPUP_RATE_LIMIT_MAX,
+): boolean {
+  while (timestamps.length > 0 && now - (timestamps[0] ?? 0) > windowMs) {
+    timestamps.shift();
+  }
+  if (timestamps.length >= maxPopups) {
+    return false;
+  }
+  timestamps.push(now);
+  return true;
 }

@@ -2,8 +2,12 @@ import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
   describePermission,
+  evaluatePopupRequest,
   normalizePermissionOrigin,
   PermissionPolicyStore,
+  PROMPTABLE_PERMISSION_LABELS,
+  tryConsumePopupRateLimit,
+  validateExternalProtocolUrl,
 } from '../src/shared/permissions';
 
 describe('PermissionPolicyStore', () => {
@@ -58,5 +62,100 @@ describe('PermissionPolicyStore', () => {
     assert.equal(describePermission('media', ['video']), 'use your camera');
     assert.equal(describePermission('media', ['audio']), 'use your microphone');
     assert.equal(describePermission('media', ['audio', 'video']), 'use your camera and microphone');
+  });
+
+  it('does not treat openExternal as a sticky promptable permission and restricts schemes', () => {
+    assert.equal('openExternal' in PROMPTABLE_PERMISSION_LABELS, false);
+    assert.deepEqual(validateExternalProtocolUrl('mailto:user@example.com'), {
+      url: 'mailto:user@example.com',
+      displayUrl: 'mailto:user@example.com',
+    });
+    assert.deepEqual(validateExternalProtocolUrl('tel:+1-555-0100'), {
+      url: 'tel:+1-555-0100',
+      displayUrl: 'tel:+1-555-0100',
+    });
+    assert.equal(validateExternalProtocolUrl('file:///etc/passwd'), null);
+    assert.equal(validateExternalProtocolUrl('javascript:alert(1)'), null);
+    assert.equal(validateExternalProtocolUrl('vscode://file/tmp/a'), null);
+    assert.equal(validateExternalProtocolUrl('mailto:a@b.com\nX-Inject: 1'), null);
+    assert.equal(validateExternalProtocolUrl('mailto:\u202eevil@example.com'), null);
+    assert.equal(validateExternalProtocolUrl(undefined), null);
+  });
+
+  it('scopes popup activation and origin attribution per requesting frame', () => {
+    const mainClick = { at: 10_000, frameOrigin: 'https://news.example', frameId: 1 };
+
+    // Main-frame click + main-frame popup (with referrer or noreferrer) allowed
+    assert.deepEqual(
+      evaluatePopupRequest({
+        now: 10_200,
+        lastActivation: mainClick,
+        referrerUrl: 'https://news.example/article',
+        focusedFrameOrigin: 'https://news.example',
+        focusedFrameId: 1,
+        topLevelUrl: 'https://news.example/article',
+      }),
+      { requestingOrigin: 'https://news.example', hasMatchingFrameActivation: true },
+    );
+    assert.deepEqual(
+      evaluatePopupRequest({
+        now: 10_200,
+        lastActivation: mainClick,
+        referrerUrl: '',
+        focusedFrameOrigin: 'https://news.example',
+        focusedFrameId: 1,
+        topLevelUrl: 'https://news.example/article',
+      }),
+      { requestingOrigin: 'https://news.example', hasMatchingFrameActivation: true },
+    );
+
+    // Cross-origin ad iframe cannot hijack main-frame click, and prompt is attributed to ad origin
+    assert.deepEqual(
+      evaluatePopupRequest({
+        now: 10_150,
+        lastActivation: mainClick,
+        referrerUrl: 'https://ads.thirdparty.example/banner',
+        focusedFrameOrigin: 'https://news.example',
+        focusedFrameId: 1,
+        topLevelUrl: 'https://news.example/article',
+      }),
+      { requestingOrigin: 'https://ads.thirdparty.example', hasMatchingFrameActivation: false },
+    );
+
+    // Focus switched to another frame before popup -> reject activation
+    assert.deepEqual(
+      evaluatePopupRequest({
+        now: 10_150,
+        lastActivation: mainClick,
+        referrerUrl: '',
+        focusedFrameOrigin: 'https://ads.thirdparty.example',
+        focusedFrameId: 7,
+        topLevelUrl: 'https://news.example/article',
+      }),
+      { requestingOrigin: 'https://ads.thirdparty.example', hasMatchingFrameActivation: false },
+    );
+
+    // Expired activation (> 1000ms) rejected
+    assert.deepEqual(
+      evaluatePopupRequest({
+        now: 12_000,
+        lastActivation: mainClick,
+        referrerUrl: 'https://news.example/article',
+        focusedFrameOrigin: 'https://news.example',
+        focusedFrameId: 1,
+        topLevelUrl: 'https://news.example/article',
+      }),
+      { requestingOrigin: 'https://news.example', hasMatchingFrameActivation: false },
+    );
+  });
+
+  it('rate-limits bursts of popups per tab window', () => {
+    const timestamps: number[] = [];
+    assert.equal(tryConsumePopupRateLimit(timestamps, 1_000, 10_000, 3), true);
+    assert.equal(tryConsumePopupRateLimit(timestamps, 2_000, 10_000, 3), true);
+    assert.equal(tryConsumePopupRateLimit(timestamps, 3_000, 10_000, 3), true);
+    assert.equal(tryConsumePopupRateLimit(timestamps, 4_000, 10_000, 3), false);
+    // After window elapses, allowed again
+    assert.equal(tryConsumePopupRateLimit(timestamps, 12_000, 10_000, 3), true);
   });
 });

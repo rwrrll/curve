@@ -1238,6 +1238,10 @@ function registerIpcHandlers(): void {
 
       if (trimmed.length > 0) {
         const resolved = resolveNavigationInput(trimmed, ctx.state.searchEngineUrl);
+        if (!isAllowedTabUrl(resolved.url)) {
+          showToast(ctx, 'Blocked unsupported URL scheme');
+          return '';
+        }
         if (ctx.isPrivate && isHistoryUrl(resolved.url)) {
           openHistoryTab();
           return '';
@@ -1714,6 +1718,11 @@ function registerIpcHandlers(): void {
           break;
         }
         const resolved = resolveNavigationInput(trimmed, ctx.state.searchEngineUrl);
+        if (!isAllowedTabUrl(resolved.url)) {
+          showToast(ctx, 'Blocked unsupported URL scheme');
+          ctx.viewManager.focusActiveView();
+          break;
+        }
         if (ctx.isPrivate && isHistoryUrl(resolved.url)) {
           openHistoryTab();
           break;
