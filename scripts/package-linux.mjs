@@ -75,21 +75,50 @@ if [[ -n "\${WAYLAND_DISPLAY:-}" ]] && ! has_flag "--ozone-platform" "$@"; then
   FLAGS+=(--ozone-platform-hint=auto)
 fi
 
-# Integrate with libsecret keyring on Omarchy / wlroots compositors unless overridden.
+# Integrate with system keyring (Secret Service / KWallet) when available so
+# Chromium encrypts cookies instead of falling back to the plaintext basic store.
 if [[ -n "\${DBUS_SESSION_BUS_ADDRESS:-}" ]] && ! has_flag "--password-store" "$@"; then
-  if [[ -d /usr/share/omarchy ]] || [[ "\${XDG_CURRENT_DESKTOP:-}" =~ ^(Hyprland|sway|river|niri)$ ]]; then
+  if command -v busctl >/dev/null 2>&1; then
+    if busctl --user list 2>/dev/null | grep -q 'org\\.freedesktop\\.secrets'; then
+      FLAGS+=(--password-store=gnome-libsecret)
+    elif busctl --user list 2>/dev/null | grep -q 'org\\.kde\\.kwalletd6'; then
+      FLAGS+=(--password-store=kwallet6)
+    elif busctl --user list 2>/dev/null | grep -q 'org\\.kde\\.kwalletd5'; then
+      FLAGS+=(--password-store=kwallet5)
+    fi
+  elif [[ -d /usr/share/omarchy ]] || [[ "\${XDG_CURRENT_DESKTOP:-}" =~ ^(GNOME|Hyprland|sway|river|niri)$ ]]; then
     FLAGS+=(--password-store=gnome-libsecret)
+  elif [[ "\${XDG_CURRENT_DESKTOP:-}" =~ KDE ]]; then
+    FLAGS+=(--password-store=kwallet6)
   fi
 fi
 
 # Optional user flags file (~/.config/curve-flags.conf), matching Arch/Omarchy Chromium conventions.
+# Reject positional args and security-weakening Chromium switches.
+is_blocked_user_flag() {
+  local flag="$1"
+  local name="\${flag%%=*}"
+  case "$name" in
+    --no-sandbox|--disable-gpu-sandbox|--disable-setuid-sandbox|--disable-namespace-sandbox|\
+    --disable-web-security|--remote-debugging-port|--remote-debugging-pipe|--remote-allow-origins|\
+    --user-data-dir|--load-extension|--disable-extensions-except|--disable-site-isolation-trials|\
+    --allow-running-insecure-content|--ignore-certificate-errors|--ignore-certificate-errors-spki-list|\
+    --js-flags|--renderer-cmd-prefix|--utility-cmd-prefix|--gpu-launcher)
+      return 0
+      ;;
+  esac
+  return 1
+}
+
 FLAGS_FILE="\${XDG_CONFIG_HOME:-$HOME/.config}/curve-flags.conf"
 if [[ -f "$FLAGS_FILE" ]]; then
   while IFS= read -r line || [[ -n "$line" ]]; do
     line="\${line%%#*}"
     line="\${line#"\${line%%[![:space:]]*}"}"
     line="\${line%"\${line##*[![:space:]]}"}"
-    [[ -n "$line" ]] && FLAGS+=("$line")
+    if [[ "$line" == --* ]] && ! is_blocked_user_flag "$line"; then
+      FLAGS+=("$line")
+    fi
   done < "$FLAGS_FILE"
 fi
 
