@@ -121,6 +121,8 @@ const api: SidebarBridge = {
   cancelDownload: (id: string): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOAD_CANCEL, id),
   clearFinishedDownloads: (): Promise<void> => ipcRenderer.invoke(IPC.DOWNLOAD_CLEAR_FINISHED),
   openHistoryTab: (): Promise<void> => ipcRenderer.invoke(IPC.HISTORY_OPEN_TAB),
+  newPrivateWindow: (): Promise<void> => ipcRenderer.invoke(IPC.NEW_PRIVATE_WINDOW),
+  resetPrivateSession: (): Promise<void> => ipcRenderer.invoke(IPC.PRIVATE_NEW_SESSION),
 };
 
 contextBridge.exposeInMainWorld('arcSidebar', api);

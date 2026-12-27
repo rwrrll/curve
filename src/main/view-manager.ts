@@ -3,12 +3,19 @@ import {
   Menu,
   WebContentsView,
   clipboard,
-  type Input,
+  session,
   type MenuItemConstructorOptions,
   type Rectangle,
+  type Session,
   type WebContents,
 } from 'electron';
-import { HISTORY_URL, isHistoryUrl } from '../shared/history';
+import { HISTORY_URL, isHistoryUrl, isRecordableHistoryUrl } from '../shared/history';
+import {
+  MAX_ISOLATED_FAVICON_BYTES,
+  isSafeInlineFaviconDataUri,
+  normalizeFaviconMimeType,
+  readBoundedStream,
+} from '../shared/private-session';
 import { matchShortcut, type ShortcutEvent } from '../shared/shortcuts';
 import {
   DEFAULT_IDLE_SLEEP_MS,
@@ -61,6 +68,69 @@ export interface HistoryPageConfig {
 const VIEW_BORDER_RADIUS = 10;
 const VIEW_BACKGROUND_COLOR = '#ffffff';
 const HISTORY_BACKGROUND_COLOR = '#13151a';
+const FAVICON_FETCH_TIMEOUT_MS = 5000;
+
+async function fetchIsolatedFaviconDataUri(
+  ses: Session,
+  rawUrl: string,
+): Promise<string | null> {
+  const trimmed = rawUrl.trim();
+  if (!trimmed) return null;
+  if (trimmed.toLowerCase().startsWith('data:')) {
+    return isSafeInlineFaviconDataUri(trimmed) ? trimmed : null;
+  }
+  if (!isRecordableHistoryUrl(trimmed)) return null;
+
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), FAVICON_FETCH_TIMEOUT_MS);
+
+  try {
+    const res = await ses.fetch(trimmed, {
+      credentials: 'include',
+      redirect: 'follow',
+      signal: controller.signal,
+    });
+    if (!res.ok) {
+      controller.abort();
+      return null;
+    }
+    if (res.url && !isRecordableHistoryUrl(res.url)) {
+      controller.abort();
+      return null;
+    }
+
+    let mime = normalizeFaviconMimeType(res.headers.get('content-type'));
+    if (!mime) {
+      const contentType = (res.headers.get('content-type') ?? '').toLowerCase();
+      if (
+        (contentType === '' || contentType.startsWith('application/octet-stream')) &&
+        /\.ico(?:$|[?#])/i.test(res.url || trimmed)
+      ) {
+        mime = 'image/x-icon';
+      } else {
+        controller.abort();
+        return null;
+      }
+    }
+
+    const declaredLength = Number(res.headers.get('content-length') ?? '0');
+    if (Number.isFinite(declaredLength) && declaredLength > MAX_ISOLATED_FAVICON_BYTES) {
+      controller.abort();
+      return null;
+    }
+
+    const bytes = await readBoundedStream(res.body, MAX_ISOLATED_FAVICON_BYTES, () => {
+      controller.abort();
+    });
+    if (!bytes) return null;
+
+    return `data:${mime};base64,${Buffer.from(bytes).toString('base64')}`;
+  } catch {
+    return null;
+  } finally {
+    clearTimeout(timeout);
+  }
+}
 
 export class ViewManager {
   private readonly win: BrowserWindow;
@@ -69,6 +139,7 @@ export class ViewManager {
   private readonly viewKind = new Map<string, 'web' | 'history'>();
   private readonly runtime = new Map<string, TabRuntimeState>();
   private readonly lastActiveAt = new Map<string, number>();
+  private readonly faviconFetchSeq = new Map<string, number>();
   private lruOrder: string[] = [];
   private activeTabId: string | null = null;
   private mountedView: WebContentsView | null = null;
@@ -77,6 +148,9 @@ export class ViewManager {
   private readonly idleSleepMs: number;
   private readonly tabPreloadPath?: string;
   private readonly historyPage?: HistoryPageConfig;
+  private readonly isolateFavicons: boolean;
+  private tabSession: Session;
+  private sessionGeneration = 0;
   private idleSweepTimer: ReturnType<typeof setInterval> | null = null;
 
   constructor(
@@ -87,6 +161,8 @@ export class ViewManager {
       idleSleepMs?: number;
       tabPreloadPath?: string;
       historyPage?: HistoryPageConfig;
+      tabSession?: Session;
+      isolateFavicons?: boolean;
     }
   ) {
     this.win = win;
@@ -95,6 +171,8 @@ export class ViewManager {
     this.idleSleepMs = options?.idleSleepMs ?? DEFAULT_IDLE_SLEEP_MS;
     this.tabPreloadPath = options?.tabPreloadPath;
     this.historyPage = options?.historyPage;
+    this.isolateFavicons = Boolean(options?.isolateFavicons);
+    this.tabSession = options?.tabSession ?? session.defaultSession;
     if (this.idleSleepMs > 0) {
       this.idleSweepTimer = setInterval(() => {
         this.sweepIdleTabs();
@@ -148,8 +226,32 @@ export class ViewManager {
     this.callbacks.onRuntimeChange();
   }
 
+  setSession(nextSession: Session): void {
+    this.sessionGeneration += 1;
+    const tabIds = Array.from(this.views.keys());
+    for (const tabId of tabIds) {
+      this.disposeTab(tabId);
+    }
+    this.tabSession = nextSession;
+    this.callbacks.onRuntimeChange();
+  }
+
+  getSession(): Session {
+    return this.tabSession;
+  }
+
+  ownsWebContents(webContentsId: number): boolean {
+    for (const view of this.views.values()) {
+      if (!view.webContents.isDestroyed() && view.webContents.id === webContentsId) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   navigateTab(tabId: string, url: string, fallbackTab?: TabItem): void {
     if (!isAllowedTabUrl(url)) return;
+    if (isHistoryUrl(url) && !this.historyPage) return;
     const desiredKind: 'web' | 'history' =
       isHistoryUrl(url) && this.historyPage ? 'history' : 'web';
     const existing = this.views.get(tabId);
@@ -370,6 +472,7 @@ export class ViewManager {
   }
 
   destroyAll(): void {
+    this.sessionGeneration += 1;
     if (this.idleSweepTimer) {
       clearInterval(this.idleSweepTimer);
       this.idleSweepTimer = null;
@@ -389,6 +492,7 @@ export class ViewManager {
     this.viewKind.clear();
     this.runtime.clear();
     this.lastActiveAt.clear();
+    this.faviconFetchSeq.clear();
     this.lruOrder = [];
     this.mountedView = null;
     this.activeTabId = null;
@@ -433,7 +537,7 @@ export class ViewManager {
       });
       view.setBorderRadius(VIEW_BORDER_RADIUS);
       view.setBackgroundColor(HISTORY_BACKGROUND_COLOR);
-      registerTrustedUiView(view.webContents, historyPage.htmlPath);
+      registerTrustedUiView(view.webContents, historyPage.htmlPath, this.win.id);
 
       const state: TabRuntimeState = {
         tabId: tab.id,
@@ -457,6 +561,7 @@ export class ViewManager {
 
     const view = new WebContentsView({
       webPreferences: {
+        session: this.tabSession,
         preload: this.tabPreloadPath,
         contextIsolation: true,
         nodeIntegration: false,
@@ -474,7 +579,10 @@ export class ViewManager {
       loading: true,
       currentUrl: tab.url,
       currentTitle: tab.title,
-      favicon: tab.favicon,
+      favicon:
+        this.isolateFavicons && tab.favicon && !isSafeInlineFaviconDataUri(tab.favicon)
+          ? undefined
+          : tab.favicon,
       canGoBack: false,
       canGoForward: false,
       audible: false,
@@ -485,7 +593,7 @@ export class ViewManager {
     this.runtime.set(tab.id, state);
     this.wireWebContents(tab.id, view);
 
-    if (tab.url && isAllowedTabUrl(tab.url)) {
+    if (tab.url && isAllowedTabUrl(tab.url) && !isHistoryUrl(tab.url)) {
       void view.webContents.loadURL(tab.url).catch(() => {});
     }
 
@@ -631,14 +739,41 @@ export class ViewManager {
     wc.on('page-favicon-updated', (_event, favicons) => {
       const favicon = favicons[0];
       if (!favicon) return;
-      if (patchRuntime({ favicon })) {
-        this.callbacks.onTabMetadataUpdate(tabId, { favicon });
-        const committedUrl = wc.isDestroyed() ? '' : wc.getURL();
-        if (committedUrl) {
-          this.callbacks.onHistoryMetadata?.(tabId, { url: committedUrl, favicon });
+
+      if (!this.isolateFavicons) {
+        if (patchRuntime({ favicon })) {
+          this.callbacks.onTabMetadataUpdate(tabId, { favicon });
+          const committedUrl = wc.isDestroyed() ? '' : wc.getURL();
+          if (committedUrl) {
+            this.callbacks.onHistoryMetadata?.(tabId, { url: committedUrl, favicon });
+          }
+          this.callbacks.onRuntimeChange();
         }
-        this.callbacks.onRuntimeChange();
+        return;
       }
+
+      // In isolated/private mode, fetch the favicon strictly through this tab's own ephemeral Session
+      // and inline it as a data: URI so UI renderers never make network requests or touch defaultSession.
+      const seq = (this.faviconFetchSeq.get(tabId) ?? 0) + 1;
+      this.faviconFetchSeq.set(tabId, seq);
+      const generation = this.sessionGeneration;
+      const ses = this.tabSession;
+
+      void fetchIsolatedFaviconDataUri(ses, favicon).then((dataUri) => {
+        if (!dataUri) return;
+        if (
+          this.sessionGeneration !== generation ||
+          this.faviconFetchSeq.get(tabId) !== seq ||
+          this.views.get(tabId) !== view ||
+          wc.isDestroyed()
+        ) {
+          return;
+        }
+        if (patchRuntime({ favicon: dataUri })) {
+          this.callbacks.onTabMetadataUpdate(tabId, { favicon: dataUri });
+          this.callbacks.onRuntimeChange();
+        }
+      });
     });
 
     wc.on('media-started-playing', () => {
@@ -870,6 +1005,7 @@ export class ViewManager {
     this.views.delete(tabId);
     this.viewKind.delete(tabId);
     this.lastActiveAt.delete(tabId);
+    this.faviconFetchSeq.delete(tabId);
 
     const lruIdx = this.lruOrder.indexOf(tabId);
     if (lruIdx !== -1) {

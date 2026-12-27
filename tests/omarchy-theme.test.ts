@@ -80,8 +80,14 @@ describe('readOmarchyTheme and OmarchyThemeWatcher', () => {
       const initialDirect = readOmarchyTheme(themeDir);
       assert.equal(initialDirect?.accent, '#7aa2f7');
 
-      const updated = await new Promise<SystemTheme | null>((resolve) => {
+      const updated = await new Promise<SystemTheme | null>((resolve, reject) => {
+        const timer = setTimeout(() => {
+          watcher.dispose();
+          reject(new Error('Timed out waiting for OmarchyThemeWatcher update'));
+        }, 5000);
+
         const watcher = new OmarchyThemeWatcher((theme) => {
+          clearTimeout(timer);
           watcher.dispose();
           resolve(theme);
         }, themeDir);
@@ -89,11 +95,14 @@ describe('readOmarchyTheme and OmarchyThemeWatcher', () => {
         const initial = watcher.start();
         assert.equal(initial?.background, '#1a1b26');
 
-        fs.writeFileSync(
-          path.join(themeDir, 'colors.toml'),
-          `mode = "light"\naccent = "#d20f39"\nbackground = "#eff1f5"\n`,
-          'utf8',
-        );
+        // Give macOS FSEvents/kqueue a brief tick to attach before mutating the file
+        setTimeout(() => {
+          fs.writeFileSync(
+            path.join(themeDir, 'colors.toml'),
+            `mode = "light"\naccent = "#d20f39"\nbackground = "#eff1f5"\n`,
+            'utf8',
+          );
+        }, 40);
       });
 
       assert.equal(updated?.mode, 'light');

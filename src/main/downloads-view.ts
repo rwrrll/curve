@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView } from 'electron';
+import { BrowserWindow, WebContentsView, type Session } from 'electron';
 import type { DownloadRecord } from '../shared/downloads';
 import { registerTrustedUiView } from './ipc-auth';
 import { IPC } from '../shared/types';
@@ -7,15 +7,17 @@ export class DownloadsOverlayController {
   private readonly win: BrowserWindow;
   private readonly preloadPath: string;
   private readonly htmlPath: string;
+  private readonly uiSession?: Session;
   private view: WebContentsView | null = null;
   private ready = false;
   private opened = false;
   private latestDownloads: DownloadRecord[] = [];
 
-  constructor(win: BrowserWindow, preloadPath: string, htmlPath: string) {
+  constructor(win: BrowserWindow, preloadPath: string, htmlPath: string, uiSession?: Session) {
     this.win = win;
     this.preloadPath = preloadPath;
     this.htmlPath = htmlPath;
+    this.uiSession = uiSession;
   }
 
   open(downloads: DownloadRecord[]): void {
@@ -85,6 +87,7 @@ export class DownloadsOverlayController {
 
     const view = new WebContentsView({
       webPreferences: {
+        ...(this.uiSession ? { session: this.uiSession } : {}),
         preload: this.preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
@@ -92,7 +95,7 @@ export class DownloadsOverlayController {
       },
     });
     view.setBackgroundColor('#00000000');
-    registerTrustedUiView(view.webContents, this.htmlPath);
+    registerTrustedUiView(view.webContents, this.htmlPath, this.win.id);
 
     view.webContents.once('did-finish-load', () => {
       this.ready = true;

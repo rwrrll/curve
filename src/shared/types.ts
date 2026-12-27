@@ -109,11 +109,17 @@ export interface SystemTheme {
   danger: string;
 }
 
+export interface PrivateSessionInfo {
+  label: string;
+  sessionNumber: number;
+}
+
 export interface AppSnapshot {
   workspace: WorkspaceState;
   runtime: Record<string, TabRuntimeState>;
   platform: NodeJS.Platform;
   systemTheme?: SystemTheme;
+  privateSession?: PrivateSessionInfo;
   toast?: { id: number; message: string };
 }
 
@@ -127,6 +133,7 @@ export interface CommandBarOpenPayload {
   workspace: WorkspaceState;
   runtime: Record<string, TabRuntimeState>;
   platform: NodeJS.Platform;
+  isPrivate?: boolean;
   systemTheme?: SystemTheme;
 }
 
@@ -134,7 +141,7 @@ export type CommandBarAction =
   | { kind: 'navigate'; input: string; mode: CommandBarMode }
   | { kind: 'switch-tab'; tabId: string; spaceId?: string }
   | { kind: 'switch-space'; spaceId: string }
-  | { kind: 'run-command'; command: 'migrate-arc' | 'open-history' }
+  | { kind: 'run-command'; command: 'migrate-arc' | 'open-history' | 'new-private-window' }
   | { kind: 'dismiss' };
 
 export interface HistoryOpenPayload {
@@ -254,6 +261,10 @@ export const IPC = {
   HISTORY_CLEAR_RANGE: 'arc:history-clear-range',
   HISTORY_OPEN_URL: 'arc:history-open-url',
 
+  // Private Windows <-> Main
+  NEW_PRIVATE_WINDOW: 'arc:new-private-window',
+  PRIVATE_NEW_SESSION: 'arc:private-new-session',
+
   // Tab Preload -> Main
   TAB_SWIPE_NAV: 'arc:tab-swipe-nav',
 } as const;
@@ -296,6 +307,10 @@ export type ModalOpenPayload =
       domain: string;
       realm: string;
       insecure: boolean;
+    }
+  | {
+      kind: 'new-private-session';
+      tabCount: number;
     };
 
 export type ModalResult =
@@ -305,7 +320,8 @@ export type ModalResult =
   | { kind: 'folder'; title: string }
   | { kind: 'tab-in-folder'; rawInput: string }
   | { kind: 'rename-tab'; title: string }
-  | { kind: 'http-auth'; username: string; password: string };
+  | { kind: 'http-auth'; username: string; password: string }
+  | { kind: 'new-private-session'; action: 'reload' | 'close' };
 
 export interface ModalBridge {
   onOpen(cb: (payload: ModalOpenPayload) => void): () => void;
@@ -372,6 +388,8 @@ export interface SidebarBridge {
   cancelDownload(id: string): Promise<void>;
   clearFinishedDownloads(): Promise<void>;
   openHistoryTab(): Promise<void>;
+  newPrivateWindow(): Promise<void>;
+  resetPrivateSession(): Promise<void>;
 }
 
 export interface DownloadsBridge {

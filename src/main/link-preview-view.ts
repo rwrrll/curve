@@ -1,4 +1,4 @@
-import { BrowserWindow, screen, WebContentsView, type Rectangle } from 'electron';
+import { BrowserWindow, screen, WebContentsView, type Rectangle, type Session } from 'electron';
 import {
   computeLinkPreviewBounds,
   estimatePreviewHeight,
@@ -13,16 +13,18 @@ export class LinkPreviewController {
   private readonly win: BrowserWindow;
   private readonly preloadPath: string;
   private readonly htmlPath: string;
+  private readonly uiSession?: Session;
   private view: WebContentsView | null = null;
   private ready = false;
   private visible = false;
   private currentParts: LinkPreviewParts | null = null;
   private lastAnchor: Rectangle | null = null;
 
-  constructor(win: BrowserWindow, preloadPath: string, htmlPath: string) {
+  constructor(win: BrowserWindow, preloadPath: string, htmlPath: string, uiSession?: Session) {
     this.win = win;
     this.preloadPath = preloadPath;
     this.htmlPath = htmlPath;
+    this.uiSession = uiSession;
   }
 
   update(rawUrl: string, anchorBounds: Rectangle): void {
@@ -84,6 +86,7 @@ export class LinkPreviewController {
 
     const view = new WebContentsView({
       webPreferences: {
+        ...(this.uiSession ? { session: this.uiSession } : {}),
         preload: this.preloadPath,
         contextIsolation: true,
         nodeIntegration: false,

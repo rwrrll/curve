@@ -53,7 +53,7 @@ type CommandBarEntry =
     }
   | {
       kind: 'command';
-      command: 'migrate-arc' | 'open-history';
+      command: 'migrate-arc' | 'open-history' | 'new-private-window';
       title: string;
       subtitle: string;
       shortcutHint?: string;
@@ -63,6 +63,7 @@ const SVG_NS = 'http://www.w3.org/2000/svg';
 const DEFAULT_ACCENT = '#6cb9d9';
 const MIGRATE_ARC_QUERY_RE = /arc|migrat|import|cookie/i;
 const HISTORY_COMMAND_QUERY_RE = /hist|recent|visited|browsing|curve:\/\/history/i;
+const PRIVATE_WINDOW_QUERY_RE = /private|incognito|isolat/i;
 
 const backdropEl = document.getElementById('backdrop') as HTMLDivElement;
 const cardEl = document.getElementById('cmdbar-card') as HTMLElement;
@@ -139,6 +140,15 @@ function createHistoryIcon(): SVGSVGElement {
   ]);
 }
 
+function createPrivateIcon(): SVGSVGElement {
+  return createSvgElement('0 0 24 24', [
+    {
+      tag: 'path',
+      attrs: { d: 'M12 3l7 3v5.5c0 4.5-3 8.2-7 9.5-4-1.3-7-5-7-9.5V6l7-3z' },
+    },
+  ]);
+}
+
 function normalizeUrlKey(rawUrl: string): string {
   return rawUrl.trim().toLowerCase().replace(/\/+$/, '');
 }
@@ -192,7 +202,18 @@ function buildEntries(payload: CommandBarOpenPayload, rawQuery: string): Command
       resolvedUrl: resolved.url,
     });
 
-    if (HISTORY_COMMAND_QUERY_RE.test(q)) {
+    if (PRIVATE_WINDOW_QUERY_RE.test(q)) {
+      const shortcutHint = payload.platform === 'darwin' ? '⇧⌘N' : 'Ctrl+Shift+N';
+      entries.push({
+        kind: 'command',
+        command: 'new-private-window',
+        title: 'New Private Window',
+        subtitle: 'Open an isolated private window with its own ephemeral session',
+        shortcutHint,
+      });
+    }
+
+    if (!payload.isPrivate && HISTORY_COMMAND_QUERY_RE.test(q)) {
       const shortcutHint = payload.platform === 'darwin' ? '⌘Y' : 'Ctrl+H';
       entries.push({
         kind: 'command',
@@ -203,7 +224,7 @@ function buildEntries(payload: CommandBarOpenPayload, rawQuery: string): Command
       });
     }
 
-    if (MIGRATE_ARC_QUERY_RE.test(q)) {
+    if (!payload.isPrivate && MIGRATE_ARC_QUERY_RE.test(q)) {
       entries.push({
         kind: 'command',
         command: 'migrate-arc',
@@ -274,7 +295,11 @@ function createRowIcon(entry: CommandBarEntry): HTMLSpanElement {
   if (entry.kind === 'command') {
     iconWrap.classList.add('icon-navigate');
     iconWrap.appendChild(
-      entry.command === 'open-history' ? createHistoryIcon() : createCommandIcon(),
+      entry.command === 'open-history'
+        ? createHistoryIcon()
+        : entry.command === 'new-private-window'
+          ? createPrivateIcon()
+          : createCommandIcon(),
     );
     return iconWrap;
   }
@@ -623,7 +648,7 @@ function executeEntry(entry: CommandBarEntry): void {
 function refreshHistorySuggestions(): void {
   const q = inputEl.value.trim();
   const seq = ++historyQuerySeq;
-  if (!q || !window.arcCommandBar?.searchHistory) {
+  if (!q || currentPayload?.isPrivate || !window.arcCommandBar?.searchHistory) {
     currentHistorySuggestions = [];
     return;
   }
@@ -649,16 +674,19 @@ function handleOpen(payload: CommandBarOpenPayload): void {
   lastMouseX = -1;
   lastMouseY = -1;
 
+  if (footerHistoryBtn) {
+    footerHistoryBtn.hidden = Boolean(payload.isPrivate);
+  }
   if (footerHistoryKbd) {
     footerHistoryKbd.textContent = payload.platform === 'darwin' ? '⌘Y' : 'Ctrl+H';
   }
 
   // Sync mode pill & active space accent
   if (payload.mode === 'navigate') {
-    modePillEl.textContent = 'URL';
+    modePillEl.textContent = payload.isPrivate ? 'Private URL' : 'URL';
     modePillEl.className = 'mode-pill mode-navigate';
   } else {
-    modePillEl.textContent = 'New Tab';
+    modePillEl.textContent = payload.isPrivate ? 'Private Tab' : 'New Tab';
     modePillEl.className = 'mode-pill mode-new-tab';
   }
 

@@ -76,6 +76,11 @@ async function evalInTarget(target, expression) {
 
 async function main() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-e2e-'));
+  const tinyPng = Buffer.from(
+    'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=',
+    'base64',
+  );
+  const faviconRequestCookies = [];
   const server = http.createServer((req, res) => {
     if (req.url === '/protected') {
       const expected = `Basic ${Buffer.from('alice:secret123').toString('base64')}`;
@@ -91,9 +96,31 @@ async function main() {
       res.end('<!doctype html><title>Protected OK</title><body><h1>Authenticated as alice</h1></body>');
       return;
     }
+    if (req.url === '/favicon-tracker.png') {
+      faviconRequestCookies.push(req.headers.cookie || '');
+      res.writeHead(200, {
+        'Content-Type': 'image/png',
+        'Set-Cookie': 'fav_track=leaked_from_favicon; Path=/',
+      });
+      res.end(tinyPng);
+      return;
+    }
+    if (req.url === '/normal-seed') {
+      res.writeHead(200, {
+        'Content-Type': 'text/html; charset=utf-8',
+        'Set-Cookie': 'normal_id=alice_normal; Path=/',
+      });
+      res.end('<!doctype html><title>Normal Seed</title><body><div id="norm-cookie"></div><script>document.getElementById("norm-cookie").textContent = document.cookie;</script></body>');
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     if (req.url === '/fav') {
       res.end('<!doctype html><title>Favorite One</title><body><h1>Favorite One</h1></body>');
+    } else if (req.url === '/cookie-check') {
+      const cookieHeader = req.headers.cookie || '';
+      res.end(
+        `<!doctype html><title>Cookie Check</title><link rel="icon" type="image/png" href="/favicon-tracker.png"><body><div id="cookie">${cookieHeader}</div><script>if (!document.cookie.includes('priv=')) { document.cookie = 'priv=' + Math.random().toString(36).slice(2) + '; path=/'; }</script></body>`,
+      );
     } else {
       res.end('<!doctype html><title>Find Test</title><body><p>alpha beta alpha gamma alpha alpha</p></body>');
     }
@@ -103,6 +130,8 @@ async function main() {
   const favPageUrl = `http://127.0.0.1:${port}/fav`;
   const tabPageUrl = `http://127.0.0.1:${port}/find`;
   const protectedPageUrl = `http://127.0.0.1:${port}/protected`;
+  const normalSeedUrl = `http://127.0.0.1:${port}/normal-seed`;
+  const cookieCheckUrl = `http://127.0.0.1:${port}/cookie-check`;
 
   // Seed a clean workspace with 1 favorite + 1 active unpinned tab
   const workspace = {
@@ -372,6 +401,166 @@ async function main() {
     );
     assert.equal(remainingAfterClear, 0);
     console.log('✓ 7. Cmd+Y opened curve://history tab with recording, search, delete selected, and confirmed clear');
+
+    // 8. Cmd+Shift+N opens an isolated Private Window with New Session modal (Reload / Close) and zero history/cookie/favicon leakage
+    // First seed a normal-session cookie in defaultSession to prove private favicon requests never send or receive normal cookies
+    await evalInTarget(sidebar, `window.arcSidebar.createTab(${JSON.stringify(normalSeedUrl)})`);
+    const normalSeedTarget = await waitForTarget((t) => t.url === normalSeedUrl, 'normal seed tab');
+    await sleep(250);
+    const seededNormalCookie = await evalInTarget(normalSeedTarget, `document.cookie`);
+    assert.ok(seededNormalCookie.includes('normal_id=alice_normal'));
+
+    await cdpCall(sidebar.webSocketDebuggerUrl, 'Input.dispatchKeyEvent', {
+      type: 'rawKeyDown',
+      key: 'N',
+      code: 'KeyN',
+      modifiers: 4 | 8, // Meta + Shift on macOS
+      windowsVirtualKeyCode: 78,
+      nativeVirtualKeyCode: 45,
+    });
+    const privateSidebar = await waitForTarget(
+      (t) => t.url.includes('sidebar/index.html') && t.id !== sidebar.id,
+      'private window sidebar',
+    );
+    await sleep(300);
+    const privateState = await evalInTarget(
+      privateSidebar,
+      `({
+        isPrivate: document.body.classList.contains('is-private-window'),
+        cardVisible: !document.getElementById('private-session-card')?.hidden,
+        label: document.getElementById('private-session-label')?.textContent?.trim(),
+      })`,
+    );
+    assert.deepEqual(privateState, { isPrivate: true, cardVisible: true, label: 'Private #1' });
+
+    // Open a page in Private Window, verify it sets a cookie in its ephemeral session, inlines favicon as data:, and never leaks into defaultSession
+    faviconRequestCookies.length = 0;
+    await evalInTarget(
+      privateSidebar,
+      `window.arcSidebar.createTab(${JSON.stringify(cookieCheckUrl)})`,
+    );
+    const privateTab = await waitForTarget(
+      (t) => t.url === cookieCheckUrl,
+      'private window tab',
+    );
+    // Wait for isolated favicon data: URI to appear in private sidebar
+    let privateFaviconSrc = '';
+    const favDeadline = Date.now() + 5_000;
+    while (Date.now() < favDeadline) {
+      privateFaviconSrc =
+        (await evalInTarget(
+          privateSidebar,
+          `document.querySelector('#unpinned-list .favicon-img')?.getAttribute('src') || ''`,
+        )) || '';
+      if (privateFaviconSrc.startsWith('data:image/png;base64,')) break;
+      await sleep(100);
+    }
+    assert.ok(
+      privateFaviconSrc.startsWith('data:image/png;base64,'),
+      `Expected private sidebar favicon to be an inline data: URI, got ${privateFaviconSrc}`,
+    );
+    assert.ok(faviconRequestCookies.length >= 1, 'Expected favicon to be fetched');
+    for (const cookieHdr of faviconRequestCookies) {
+      assert.equal(
+        cookieHdr.includes('normal_id=alice_normal'),
+        false,
+        `Private favicon request leaked normal-session cookie: ${cookieHdr}`,
+      );
+    }
+    // Verify favicon Set-Cookie did NOT leak into normal defaultSession
+    const normalCookiesAfterPrivate = await evalInTarget(normalSeedTarget, `document.cookie`);
+    assert.equal(
+      normalCookiesAfterPrivate.includes('fav_track='),
+      false,
+      `Private favicon Set-Cookie leaked into defaultSession: ${normalCookiesAfterPrivate}`,
+    );
+
+    const firstCookie = await evalInTarget(privateTab, `document.cookie`);
+    assert.ok(firstCookie.includes('priv='), `Expected cookie in private tab, got ${firstCookie}`);
+
+    // Verify private visit was NOT recorded in normal window's curve://history (only normalSeedUrl should be there)
+    const historyUrlsAfterPrivate = await evalInTarget(
+      historyTarget,
+      `Array.from(document.querySelectorAll('.hist-row-main')).map((el) => el.getAttribute('title') || '')`,
+    );
+    assert.equal(
+      historyUrlsAfterPrivate.some((u) => u.includes('/cookie-check')),
+      false,
+      `Private URL leaked into history: ${JSON.stringify(historyUrlsAfterPrivate)}`,
+    );
+
+    // Click "New Session" -> modal asks "What should happen to existing tabs?" with Reload tabs / Close tabs / Cancel
+    await evalInTarget(
+      privateSidebar,
+      `document.getElementById('btn-private-new-session')?.click()`,
+    );
+    const privateModal = await waitForTarget(
+      (t) => t.url.includes('modal/index.html') && t.id !== modalTarget.id,
+      'private new-session modal',
+    );
+    await sleep(250);
+    const modalQuestion = await evalInTarget(
+      privateModal,
+      `({
+        question: document.querySelector('.modal-prompt-question')?.textContent?.trim(),
+        reload: document.getElementById('btn-private-session-reload')?.textContent?.trim(),
+        close: document.getElementById('btn-private-session-close')?.textContent?.trim(),
+      })`,
+    );
+    assert.deepEqual(modalQuestion, {
+      question: 'What should happen to existing tabs?',
+      reload: 'Reload tabs',
+      close: 'Close tabs',
+    });
+
+    // Click "Reload tabs" -> rotates to a brand-new ephemeral session and reloads the tab with zero cookies from Session 1 (page OR favicon!)
+    faviconRequestCookies.length = 0;
+    await evalInTarget(privateModal, `document.getElementById('btn-private-session-reload')?.click()`);
+    const reloadedTab = await waitForTarget(
+      (t) => t.url === cookieCheckUrl && t.id !== privateTab.id,
+      'reloaded private tab in fresh session',
+    );
+    await sleep(400);
+    const cookieOnReloadServer = await evalInTarget(
+      reloadedTab,
+      `document.getElementById('cookie')?.textContent?.trim() || ''`,
+    );
+    assert.equal(cookieOnReloadServer, '', 'Fresh session should send zero cookies from previous session');
+    const firstPrivPair = firstCookie.split(';').map((s) => s.trim()).find((s) => s.startsWith('priv=')) || '';
+    for (const cookieHdr of faviconRequestCookies) {
+      assert.equal(
+        cookieHdr.includes('normal_id=alice_normal'),
+        false,
+        `Post-rotation favicon request leaked normal-session cookie: ${cookieHdr}`,
+      );
+      if (firstPrivPair) {
+        assert.equal(
+          cookieHdr.includes(firstPrivPair),
+          false,
+          `Post-rotation favicon request carried old Session 1 cookie: ${cookieHdr}`,
+        );
+      }
+      assert.equal(
+        cookieHdr.includes('fav_track=leaked_from_favicon'),
+        false,
+        `Post-rotation favicon request carried old Session 1 favicon cookie: ${cookieHdr}`,
+      );
+    }
+
+    // Click "New Session" -> "Close tabs" -> clears all tabs in private window
+    await evalInTarget(
+      privateSidebar,
+      `document.getElementById('btn-private-new-session')?.click()`,
+    );
+    await sleep(250);
+    await evalInTarget(privateModal, `document.getElementById('btn-private-session-close')?.click()`);
+    await sleep(300);
+    const remainingPrivateTabs = await evalInTarget(
+      privateSidebar,
+      `document.querySelectorAll('#unpinned-list .tab-row').length`,
+    );
+    assert.equal(remainingPrivateTabs, 0);
+    console.log('✓ 8. Cmd+Shift+N opened isolated Private Window with isolated favicons, New Session Reload/Close rotation, and zero leaks');
 
     console.log('\nAll E2E regression tests passed!');
   } finally {

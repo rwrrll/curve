@@ -69,6 +69,14 @@ describe('matchShortcut', () => {
       matchShortcut(key({ key: 'y', code: 'KeyY', control: true }), 'linux'),
       null,
     );
+    assert.deepEqual(
+      matchShortcut(key({ key: 'N', code: 'KeyN', meta: true, shift: true }), 'darwin'),
+      { kind: 'new-private-window' },
+    );
+    assert.deepEqual(
+      matchShortcut(key({ key: 'N', code: 'KeyN', control: true, shift: true }), 'linux'),
+      { kind: 'new-private-window' },
+    );
   });
 
   it('ignores keyUp and auto-repeat events', () => {

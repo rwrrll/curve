@@ -505,6 +505,11 @@ body {
   display: inline-flex;
   align-items: center;
   gap: 14px;
+  margin-left: auto;
+}
+
+.footer-action-btn[hidden] {
+  display: none;
 }
 
 .footer-action-btn {

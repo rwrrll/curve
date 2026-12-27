@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView } from 'electron';
+import { BrowserWindow, WebContentsView, type Session } from 'electron';
 import { IPC, type ModalOpenPayload } from '../shared/types';
 import { registerTrustedUiView } from './ipc-auth';
 
@@ -6,15 +6,17 @@ export class ModalController {
   private readonly win: BrowserWindow;
   private readonly preloadPath: string;
   private readonly htmlPath: string;
+  private readonly uiSession?: Session;
   private view: WebContentsView | null = null;
   private ready = false;
   private opened = false;
   private pendingPayload: ModalOpenPayload | null = null;
 
-  constructor(win: BrowserWindow, preloadPath: string, htmlPath: string) {
+  constructor(win: BrowserWindow, preloadPath: string, htmlPath: string, uiSession?: Session) {
     this.win = win;
     this.preloadPath = preloadPath;
     this.htmlPath = htmlPath;
+    this.uiSession = uiSession;
   }
 
   open(payload: ModalOpenPayload): void {
@@ -71,6 +73,7 @@ export class ModalController {
 
     const view = new WebContentsView({
       webPreferences: {
+        ...(this.uiSession ? { session: this.uiSession } : {}),
         preload: this.preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
@@ -78,7 +81,7 @@ export class ModalController {
       },
     });
     view.setBackgroundColor('#00000000');
-    registerTrustedUiView(view.webContents, this.htmlPath);
+    registerTrustedUiView(view.webContents, this.htmlPath, this.win.id);
 
     view.webContents.once('did-finish-load', () => {
       this.ready = true;

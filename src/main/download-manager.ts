@@ -6,6 +6,8 @@ import {
   shell,
   type BrowserWindow,
   type DownloadItem,
+  type Event,
+  type Session,
 } from 'electron';
 import {
   clearFinishedDownloads,
@@ -20,72 +22,100 @@ const PROGRESS_THROTTLE_MS = 120;
 export class DownloadManager {
   private readonly getWindow: () => BrowserWindow | null;
   private readonly onChange: (downloads: DownloadRecord[]) => void;
+  private targetSession: Session;
   private downloads: DownloadRecord[] = [];
   private readonly activeItems = new Map<string, DownloadItem>();
   private attached = false;
+  private readonly handleWillDownload = (_event: Event, item: DownloadItem): void => {
+    const id = crypto.randomUUID();
+    this.activeItems.set(id, item);
+
+    const startedAt = Date.now();
+    let lastEmit = 0;
+
+    const makeRecord = (status: DownloadStatus, completedAt?: number): DownloadRecord => ({
+      id,
+      filename: item.getFilename() || 'download',
+      url: item.getURL(),
+      savePath: item.getSavePath(),
+      receivedBytes: item.getReceivedBytes(),
+      totalBytes: item.getTotalBytes(),
+      status,
+      startedAt,
+      ...(completedAt !== undefined ? { completedAt } : {}),
+    });
+
+    this.downloads = upsertDownload(this.downloads, makeRecord('progressing'));
+    this.emitChange();
+
+    item.on('updated', (_ev, state) => {
+      const now = Date.now();
+      if (state === 'progressing' && now - lastEmit < PROGRESS_THROTTLE_MS) {
+        return;
+      }
+      lastEmit = now;
+      const status: DownloadStatus = state === 'interrupted' ? 'interrupted' : 'progressing';
+      this.downloads = upsertDownload(this.downloads, makeRecord(status));
+      this.emitChange();
+    });
+
+    item.once('done', (_ev, state) => {
+      this.activeItems.delete(id);
+      const status: DownloadStatus =
+        state === 'completed'
+          ? 'completed'
+          : state === 'cancelled'
+            ? 'cancelled'
+            : 'interrupted';
+      const record = makeRecord(status, Date.now());
+      this.downloads = upsertDownload(this.downloads, record);
+      this.emitChange();
+
+      if (status === 'completed') {
+        this.notifyIfBackgrounded(record);
+      }
+    });
+  };
 
   constructor(
     getWindow: () => BrowserWindow | null,
     onChange: (downloads: DownloadRecord[]) => void,
+    targetSession: Session = session.defaultSession,
   ) {
     this.getWindow = getWindow;
     this.onChange = onChange;
+    this.targetSession = targetSession;
   }
 
   attach(): void {
     if (this.attached) return;
     this.attached = true;
+    this.targetSession.on('will-download', this.handleWillDownload);
+  }
 
-    session.defaultSession.on('will-download', (_event, item) => {
-      const id = crypto.randomUUID();
-      this.activeItems.set(id, item);
+  detach(): void {
+    if (!this.attached) return;
+    this.attached = false;
+    this.targetSession.removeListener('will-download', this.handleWillDownload);
+    for (const item of this.activeItems.values()) {
+      try {
+        item.cancel();
+      } catch {
+        // Ignore already-completed download items
+      }
+    }
+    this.activeItems.clear();
+  }
 
-      const startedAt = Date.now();
-      let lastEmit = 0;
-
-      const makeRecord = (status: DownloadStatus, completedAt?: number): DownloadRecord => ({
-        id,
-        filename: item.getFilename() || 'download',
-        url: item.getURL(),
-        savePath: item.getSavePath(),
-        receivedBytes: item.getReceivedBytes(),
-        totalBytes: item.getTotalBytes(),
-        status,
-        startedAt,
-        ...(completedAt !== undefined ? { completedAt } : {}),
-      });
-
-      this.downloads = upsertDownload(this.downloads, makeRecord('progressing'));
-      this.emitChange();
-
-      item.on('updated', (_ev, state) => {
-        const now = Date.now();
-        if (state === 'progressing' && now - lastEmit < PROGRESS_THROTTLE_MS) {
-          return;
-        }
-        lastEmit = now;
-        const status: DownloadStatus = state === 'interrupted' ? 'interrupted' : 'progressing';
-        this.downloads = upsertDownload(this.downloads, makeRecord(status));
-        this.emitChange();
-      });
-
-      item.once('done', (_ev, state) => {
-        this.activeItems.delete(id);
-        const status: DownloadStatus =
-          state === 'completed'
-            ? 'completed'
-            : state === 'cancelled'
-              ? 'cancelled'
-              : 'interrupted';
-        const record = makeRecord(status, Date.now());
-        this.downloads = upsertDownload(this.downloads, record);
-        this.emitChange();
-
-        if (status === 'completed') {
-          this.notifyIfBackgrounded(record);
-        }
-      });
-    });
+  setSession(nextSession: Session): void {
+    const wasAttached = this.attached;
+    this.detach();
+    this.targetSession = nextSession;
+    this.downloads = [];
+    if (wasAttached) {
+      this.attach();
+    }
+    this.emitChange();
   }
 
   getDownloads(): DownloadRecord[] {

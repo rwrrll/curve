@@ -1,4 +1,4 @@
-import { BrowserWindow, WebContentsView, type Rectangle } from 'electron';
+import { BrowserWindow, WebContentsView, type Rectangle, type Session } from 'electron';
 import { IPC, type FindResultPayload } from '../shared/types';
 import { registerTrustedUiView } from './ipc-auth';
 
@@ -9,15 +9,17 @@ export class FindBarController {
   private readonly win: BrowserWindow;
   private readonly preloadPath: string;
   private readonly htmlPath: string;
+  private readonly uiSession?: Session;
   private view: WebContentsView | null = null;
   private ready = false;
   private opened = false;
   private pendingInitialQuery: string | null = null;
 
-  constructor(win: BrowserWindow, preloadPath: string, htmlPath: string) {
+  constructor(win: BrowserWindow, preloadPath: string, htmlPath: string, uiSession?: Session) {
     this.win = win;
     this.preloadPath = preloadPath;
     this.htmlPath = htmlPath;
+    this.uiSession = uiSession;
   }
 
   warm(): void {
@@ -94,6 +96,7 @@ export class FindBarController {
     this.ready = false;
     const view = new WebContentsView({
       webPreferences: {
+        ...(this.uiSession ? { session: this.uiSession } : {}),
         preload: this.preloadPath,
         contextIsolation: true,
         nodeIntegration: false,
@@ -103,7 +106,7 @@ export class FindBarController {
     view.setBackgroundColor('#00000000');
 
     const wc = view.webContents;
-    registerTrustedUiView(wc, this.htmlPath);
+    registerTrustedUiView(wc, this.htmlPath, this.win.id);
     wc.on('did-finish-load', () => {
       if (this.view !== view) return;
       this.ready = true;

@@ -25,6 +25,7 @@ function escapeMenuLabel(label: string): string {
 
 export interface MenuActions {
   openCommandBar: (mode: CommandBarMode) => void;
+  openNewPrivateWindow: () => void;
   closeCurrentTab: (forceDelete?: boolean) => void;
   reopenClosedTab: () => void;
   undoOrReopenClosedTab: () => void;
@@ -110,6 +111,11 @@ export function setupApplicationMenu(
           label: 'Focus URL Bar',
           accelerator: 'CmdOrCtrl+L',
           click: () => actions.openCommandBar('navigate'),
+        },
+        {
+          label: 'New Private Window',
+          accelerator: 'CmdOrCtrl+Shift+N',
+          click: () => actions.openNewPrivateWindow(),
         },
         { type: 'separator' },
         {

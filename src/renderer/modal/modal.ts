@@ -276,6 +276,60 @@ function renderModal(payload: ModalOpenPayload): void {
     return;
   }
 
+  if (payload.kind === 'new-private-session') {
+    modalTitle.textContent = 'New Private Session';
+
+    const copy = document.createElement('div');
+    copy.className = 'modal-prompt-copy';
+
+    const question = document.createElement('p');
+    question.className = 'modal-prompt-question';
+    question.textContent = 'What should happen to existing tabs?';
+
+    const detail = document.createElement('p');
+    detail.className = 'modal-prompt-detail';
+    detail.textContent =
+      'Cookies, storage, cache, and permissions will be cleared.';
+
+    copy.append(question, detail);
+
+    const footer = document.createElement('div');
+    footer.className = 'modal-footer';
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'modal-btn';
+    cancelBtn.id = 'btn-private-session-cancel';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.addEventListener('click', cancel);
+
+    const closeBtn = document.createElement('button');
+    closeBtn.type = 'button';
+    closeBtn.className = 'modal-btn danger';
+    closeBtn.id = 'btn-private-session-close';
+    closeBtn.textContent = 'Close tabs';
+    closeBtn.addEventListener('click', () => {
+      void window.arcModal.submit({ kind: 'new-private-session', action: 'close' });
+    });
+
+    const reloadBtn = document.createElement('button');
+    reloadBtn.type = 'submit';
+    reloadBtn.className = 'modal-btn primary';
+    reloadBtn.id = 'btn-private-session-reload';
+    reloadBtn.textContent = 'Reload tabs';
+
+    footer.append(cancelBtn, closeBtn, reloadBtn);
+    form.append(copy, footer);
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      void window.arcModal.submit({ kind: 'new-private-session', action: 'reload' });
+    });
+
+    modalBody.appendChild(form);
+    window.requestAnimationFrame(() => reloadBtn.focus());
+    return;
+  }
+
   modalTitle.textContent = 'Rename Tab';
   const field = document.createElement('div');
   field.className = 'modal-field';

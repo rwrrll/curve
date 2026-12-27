@@ -3,6 +3,7 @@ import { pathToFileURL } from 'node:url';
 import type { IpcMainInvokeEvent, WebContents } from 'electron';
 
 const trustedUiViews = new Map<number, string>();
+const trustedUiWindowOwners = new Map<number, number>();
 
 export function stripUrlQueryAndHash(rawUrl: string): string {
   try {
@@ -32,13 +33,25 @@ export function lockDownUiWebContents(wc: WebContents, htmlPath: string): string
  * Unregistered WebContents are rejected by `isAuthorizedIpcEvent` even if they
  * load an allowlisted document URL.
  */
-export function registerTrustedUiView(wc: WebContents, htmlPath: string): void {
+export function registerTrustedUiView(
+  wc: WebContents,
+  htmlPath: string,
+  ownerWindowId?: number,
+): void {
   const expectedUrl = lockDownUiWebContents(wc, htmlPath);
   const id = wc.id;
   trustedUiViews.set(id, expectedUrl);
+  if (ownerWindowId !== undefined) {
+    trustedUiWindowOwners.set(id, ownerWindowId);
+  }
   wc.once('destroyed', () => {
     trustedUiViews.delete(id);
+    trustedUiWindowOwners.delete(id);
   });
+}
+
+export function getTrustedUiOwnerWindowId(webContentsId: number): number | undefined {
+  return trustedUiWindowOwners.get(webContentsId);
 }
 
 export function isAuthorizedIpcEvent(event: IpcMainInvokeEvent): boolean {

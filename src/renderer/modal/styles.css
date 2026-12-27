@@ -241,3 +241,34 @@ body {
 .modal-btn.primary:hover {
   background: rgba(108, 185, 217, 0.4);
 }
+
+.modal-btn.danger {
+  background: rgba(248, 113, 113, 0.16);
+  border-color: rgba(248, 113, 113, 0.38);
+  color: #fecaca;
+}
+
+.modal-btn.danger:hover {
+  background: rgba(248, 113, 113, 0.28);
+  color: #ffffff;
+}
+
+.modal-prompt-copy {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.modal-prompt-question {
+  font-size: 13.5px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: rgba(255, 255, 255, 0.94);
+}
+
+.modal-prompt-detail {
+  font-size: 12px;
+  line-height: 1.45;
+  color: rgba(255, 255, 255, 0.58);
+  text-wrap: balance;
+}

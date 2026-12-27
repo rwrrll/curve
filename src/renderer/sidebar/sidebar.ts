@@ -407,6 +407,9 @@ function canDropOnTarget(
   drag: DragState,
   target: DropTarget,
 ): boolean {
+  if (target.section === 'favorites' && currentSnapshot?.privateSession) {
+    return false;
+  }
   if (drag.itemType === 'folder') {
     if (target.section !== 'pinned') return false;
     if (target.folderId !== undefined) {
@@ -463,7 +466,19 @@ function commitDrop(ev: DragEvent): void {
 }
 
 function renderFavorites(snapshot: AppSnapshot, activeSpace: Space): void {
-  const { workspace, runtime } = snapshot;
+  const { workspace, runtime, privateSession } = snapshot;
+  const privateCard = document.getElementById('private-session-card') as HTMLDivElement | null;
+  const privateLabel = document.getElementById('private-session-label') as HTMLSpanElement | null;
+
+  if (privateSession) {
+    els.favoritesGrid.replaceChildren();
+    els.favoritesSection.classList.remove('is-empty');
+    if (privateCard) privateCard.hidden = false;
+    if (privateLabel) privateLabel.textContent = privateSession.label;
+    return;
+  }
+
+  if (privateCard) privateCard.hidden = true;
   els.favoritesGrid.replaceChildren();
 
   const favoriteTabs: Array<{ tab: TabItem; index: number }> = [];
@@ -914,7 +929,9 @@ function renderEmptyStage(snapshot: AppSnapshot, activeSpace: Space): void {
   els.emptyStage.classList.toggle('has-active-tab', hasActiveTab);
   els.emptySpaceTitle.textContent = activeSpace.title;
   const shortcut = snapshot.platform === 'darwin' ? '⌘T' : 'Ctrl+T';
-  els.emptyShortcutHint.textContent = `Press ${shortcut} to search or enter a URL`;
+  els.emptyShortcutHint.textContent = snapshot.privateSession
+    ? `Isolated private session · Press ${shortcut} to browse without saving history or cookies`
+    : `Press ${shortcut} to search or enter a URL`;
 }
 
 function populateTabIndicators(
@@ -1017,6 +1034,7 @@ function patchRuntimeInPlace(runtime: Record<string, TabRuntimeState>): void {
 
 function render(snapshot: AppSnapshot, forceTabs = false): void {
   currentSnapshot = snapshot;
+  document.body.classList.toggle('is-private-window', Boolean(snapshot.privateSession));
   applyThemeAndPlatform(snapshot);
   updateTooltips(snapshot);
   hasRenderedOnce = true;
@@ -1565,11 +1583,18 @@ async function init(): Promise<void> {
   const downloadDock = document.getElementById('download-dock') as HTMLDivElement | null;
   const downloadsBtn = document.getElementById('btn-downloads') as HTMLButtonElement | null;
   const historyBtn = document.getElementById('btn-history') as HTMLButtonElement | null;
+  const privateNewSessionBtn = document.getElementById(
+    'btn-private-new-session',
+  ) as HTMLButtonElement | null;
   let dismissedCompletedId: string | null = null;
   let dismissTimer: number | null = null;
 
   historyBtn?.addEventListener('click', () => {
     void window.arcSidebar.openHistoryTab();
+  });
+
+  privateNewSessionBtn?.addEventListener('click', () => {
+    void window.arcSidebar.resetPrivateSession();
   });
 
   downloadsBtn?.addEventListener('click', () => {

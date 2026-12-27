@@ -382,6 +382,104 @@ body.is-dragging-tab #favorites-section.is-empty #favorites-drop-hint {
   background: color-mix(in srgb, var(--space-accent) 12%, transparent);
 }
 
+/* Private Window Session Card (reuses #favorites-section slot) */
+#private-session-card {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px 9px;
+  border-radius: 9px;
+  background: color-mix(in srgb, var(--space-accent) 11%, rgba(255, 255, 255, 0.03));
+  border: 1px solid color-mix(in srgb, var(--space-accent) 28%, rgba(255, 255, 255, 0.08));
+}
+
+#private-session-card[hidden] {
+  display: none;
+}
+
+.private-card-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.private-card-title-row {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-primary);
+  min-width: 0;
+}
+
+.private-card-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: var(--space-accent);
+  flex-shrink: 0;
+}
+
+.private-card-badge {
+  font-size: 9.5px;
+  font-weight: 600;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+  padding: 1.5px 6px;
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--space-accent) 22%, transparent);
+  color: color-mix(in srgb, var(--space-accent) 70%, #ffffff);
+  flex-shrink: 0;
+}
+
+.private-card-subtitle {
+  margin: 0;
+  font-size: 11px;
+  line-height: 1.3;
+  color: var(--text-secondary);
+}
+
+.private-new-session-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  width: 100%;
+  height: 26px;
+  margin-top: 2px;
+  border-radius: 6px;
+  border: 1px solid color-mix(in srgb, var(--space-accent) 32%, rgba(255, 255, 255, 0.12));
+  background: color-mix(in srgb, var(--space-accent) 16%, rgba(255, 255, 255, 0.05));
+  color: var(--text-primary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.private-new-session-btn:hover {
+  background: color-mix(in srgb, var(--space-accent) 28%, rgba(255, 255, 255, 0.08));
+  border-color: color-mix(in srgb, var(--space-accent) 56%, rgba(255, 255, 255, 0.16));
+}
+
+body.is-private-window #favorites-section {
+  margin-bottom: 4px;
+}
+
+body.is-private-window #favorites-grid,
+body.is-private-window #favorites-drop-hint,
+body.is-private-window #space-header,
+body.is-private-window #btn-space-options,
+body.is-private-window #btn-add-space,
+body.is-private-window #btn-history,
+body.is-private-window #btn-empty-import-arc,
+body.is-private-window #space-list {
+  display: none !important;
+}
+
 .favorite-tile {
   position: relative;
   display: flex;

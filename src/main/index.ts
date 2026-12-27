@@ -12,8 +12,10 @@ import {
   session,
   webContents,
   type Input,
+  type IpcMainInvokeEvent,
   type MenuItemConstructorOptions,
   type MessageBoxOptions,
+  type Session,
 } from 'electron';
 import { importArcFromFile } from '../shared/arc-importer';
 import {
@@ -27,12 +29,16 @@ import {
   type HistoryClearRange,
   type HistorySearchParams,
 } from '../shared/history';
-import { TabActivationHistory } from '../shared/tab-history';
-import { matchShortcut } from '../shared/shortcuts';
 import { formatHttpAuthPrompt } from '../shared/http-auth';
-import { formatWindowTitle, isAllowedTabUrl } from '../shared/url-utils';
-import { installSessionPermissionHandlers, type PermissionController } from './permissions';
-import { isAuthorizedIpcEvent, registerTrustedUiView } from './ipc-auth';
+import {
+  countWorkspaceTabs,
+  createPrivatePartitionName,
+  createPrivateUiPartitionName,
+  createPrivateWorkspaceState,
+  resetPrivateWorkspace,
+} from '../shared/private-session';
+import { matchShortcut } from '../shared/shortcuts';
+import { TabActivationHistory } from '../shared/tab-history';
 import {
   IPC,
   type AppSnapshot,
@@ -49,7 +55,12 @@ import {
   type TabItem,
   type WorkspaceState,
 } from '../shared/types';
-import { extractExternalUrlsFromArgv, resolveNavigationInput } from '../shared/url-utils';
+import {
+  extractExternalUrlsFromArgv,
+  formatWindowTitle,
+  isAllowedTabUrl,
+  resolveNavigationInput,
+} from '../shared/url-utils';
 import * as ops from '../shared/workspace-ops';
 import {
   applyPendingArcStorageMigrationSync,
@@ -62,14 +73,20 @@ import { DownloadManager } from './download-manager';
 import { DownloadsOverlayController } from './downloads-view';
 import { FindBarController } from './find-bar-view';
 import { HistoryStore } from './history-store';
+import {
+  getTrustedUiOwnerWindowId,
+  isAuthorizedIpcEvent,
+  registerTrustedUiView,
+} from './ipc-auth';
 import { LinkPreviewController } from './link-preview-view';
-import { ModalController } from './modal-view';
-import { OmarchyThemeWatcher } from './omarchy-theme';
 import {
   setupApplicationMenu,
   type MenuActions,
   type MenuWorkspaceSnapshot,
 } from './menu';
+import { ModalController } from './modal-view';
+import { OmarchyThemeWatcher } from './omarchy-theme';
+import { installSessionPermissionHandlers, type PermissionController } from './permissions';
 import { WorkspaceStore } from './store';
 import { checkForUpdates, initAutoUpdater } from './updater';
 import { ViewManager, type ShortcutEvent, type ViewLayout } from './view-manager';
@@ -81,62 +98,81 @@ const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 440;
 const FALLBACK_BG = '#13151a';
 
+interface WindowContext {
+  id: number;
+  win: BrowserWindow;
+  isPrivate: boolean;
+  privateLabel?: string;
+  privateSessionNumber: number;
+  tabSession: Session;
+  uiSession?: Session;
+  state: WorkspaceState;
+  viewManager: ViewManager;
+  commandBar: CommandBarController;
+  findBar: FindBarController;
+  linkPreview: LinkPreviewController;
+  modalOverlay: ModalController;
+  downloadsOverlay: DownloadsOverlayController;
+  downloadManager: DownloadManager;
+  permissionController: PermissionController;
+  closedTabs: ClosedTabEntry[];
+  tabHistory: TabActivationHistory;
+  lastVisitByTabId: Map<string, { visitId: number; url: string }>;
+  pendingModalResolve: ((result: ModalResult | null) => void) | null;
+  activeModalKind: ModalOpenPayload['kind'] | null;
+  lastFindQuery: string;
+  findTabId: string | null;
+  toastSeq: number;
+  lastWindowBg: string | null;
+  runtimeBroadcastTimer: ReturnType<typeof setTimeout> | null;
+  warmOverlaysTimer: ReturnType<typeof setTimeout> | null;
+}
+
 let store: WorkspaceStore | null = null;
-let state: WorkspaceState | null = null;
-let mainWindow: BrowserWindow | null = null;
-let viewManager: ViewManager | null = null;
-let commandBar: CommandBarController | null = null;
-let findBar: FindBarController | null = null;
-let linkPreview: LinkPreviewController | null = null;
-let modalOverlay: ModalController | null = null;
-let downloadsOverlay: DownloadsOverlayController | null = null;
-let downloadManager: DownloadManager | null = null;
+let normalState: WorkspaceState | null = null;
+let normalWindowCtx: WindowContext | null = null;
 let historyStore: HistoryStore | null = null;
-const lastVisitByTabId = new Map<string, { visitId: number; url: string }>();
-let permissionController: PermissionController | null = null;
-let pendingModalResolve: ((result: ModalResult | null) => void) | null = null;
-let activeModalKind: ModalOpenPayload['kind'] | null = null;
+let defaultPermissionController: PermissionController | null = null;
+let defaultDownloadManager: DownloadManager | null = null;
+
+const windows = new Map<number, WindowContext>();
+let lastFocusedWindowId: number | null = null;
+let privateWindowSeq = 0;
+
 let loginPromptQueue: Promise<void> = Promise.resolve();
-let lastFindQuery = '';
-
-function dismissActiveModal(): void {
-  modalOverlay?.close();
-  activeModalKind = null;
-  if (pendingModalResolve) {
-    const resolve = pendingModalResolve;
-    pendingModalResolve = null;
-    resolve(null);
-  }
-}
-
-function openOverlayModal(payload: ModalOpenPayload): Promise<ModalResult | null> {
-  if (!modalOverlay) return Promise.resolve(null);
-  if (pendingModalResolve) {
-    pendingModalResolve(null);
-    pendingModalResolve = null;
-  }
-  const overlay = modalOverlay;
-  activeModalKind = payload.kind;
-  return new Promise<ModalResult | null>((resolve) => {
-    pendingModalResolve = (result) => {
-      activeModalKind = null;
-      resolve(result);
-    };
-    overlay.open(payload);
-  });
-}
-let findTabId: string | null = null;
 const pendingExternalUrls: string[] = [];
-let toastSeq = 0;
 let ipcRegistered = false;
 let isQuitting = false;
-let lastWindowBg: string | null = null;
 let migrationPromptOpen = false;
 let pendingStorageMigration: { copiedDirs: string[]; backupDir: string } | null = null;
 let omarchyThemeWatcher: OmarchyThemeWatcher | null = null;
 let currentSystemTheme: SystemTheme | null = null;
-let runtimeBroadcastTimer: ReturnType<typeof setTimeout> | null = null;
-let warmOverlaysTimer: ReturnType<typeof setTimeout> | null = null;
+let menuActions: MenuActions | null = null;
+let lastMenuSignature = '';
+
+async function wipeEphemeralSession(ses: Session): Promise<void> {
+  await Promise.allSettled([
+    ses.clearStorageData(),
+    ses.clearCache(),
+    ses.clearAuthCache(),
+    ses.clearHostResolverCache(),
+  ]);
+}
+
+function createLockedPrivateUiSession(): Session {
+  const ses = session.fromPartition(createPrivateUiPartitionName());
+  // Private UI renderers (sidebar, command bar, overlays) must never make remote network requests
+  // or touch defaultSession; private favicons are fetched via tabSession and passed as data: URIs.
+  ses.webRequest.onBeforeRequest(
+    { urls: ['http://*/*', 'https://*/*', 'ws://*/*', 'wss://*/*'] },
+    (_details, callback) => {
+      callback({ cancel: true });
+    },
+  );
+  ses.setPermissionCheckHandler(() => false);
+  ses.setPermissionRequestHandler((_wc, _perm, callback) => callback(false));
+  return ses;
+}
 
 function applySystemNativeTheme(theme: SystemTheme | null): void {
   nativeTheme.themeSource = theme ? theme.mode : 'system';
@@ -156,125 +192,215 @@ function getTabItem(ws: WorkspaceState, tabId: string | null): TabItem | null {
   return item?.type === 'tab' ? item : null;
 }
 
-function scheduleRuntimeBroadcast(): void {
-  if (runtimeBroadcastTimer !== null) return;
-  runtimeBroadcastTimer = setTimeout(() => {
-    runtimeBroadcastTimer = null;
-    if (!mainWindow || mainWindow.isDestroyed() || !viewManager) return;
-    mainWindow.webContents.send(IPC.RUNTIME_UPDATE, viewManager.getRuntimeMap());
+function setWindowState(ctx: WindowContext, nextState: WorkspaceState): void {
+  ctx.state = nextState;
+  if (!ctx.isPrivate) {
+    normalState = nextState;
+  }
+}
+
+function getWindowContextForEvent(event: IpcMainInvokeEvent): WindowContext | null {
+  const ownerId = getTrustedUiOwnerWindowId(event.sender.id);
+  if (ownerId !== undefined) {
+    const ctx = windows.get(ownerId);
+    if (ctx && !ctx.win.isDestroyed()) {
+      return ctx;
+    }
+  }
+  const win = BrowserWindow.fromWebContents(event.sender);
+  if (win && !win.isDestroyed()) {
+    return windows.get(win.id) ?? null;
+  }
+  return normalWindowCtx;
+}
+
+function getFocusedWindowContext(): WindowContext | null {
+  const focused = BrowserWindow.getFocusedWindow();
+  if (focused && !focused.isDestroyed()) {
+    const ctx = windows.get(focused.id);
+    if (ctx) return ctx;
+  }
+  if (lastFocusedWindowId !== null) {
+    const ctx = windows.get(lastFocusedWindowId);
+    if (ctx && !ctx.win.isDestroyed()) return ctx;
+  }
+  if (normalWindowCtx && !normalWindowCtx.win.isDestroyed()) {
+    return normalWindowCtx;
+  }
+  for (const ctx of windows.values()) {
+    if (!ctx.win.isDestroyed()) return ctx;
+  }
+  return null;
+}
+
+function findWindowContextByTabWebContents(wcId: number): WindowContext | null {
+  for (const ctx of windows.values()) {
+    if (!ctx.win.isDestroyed() && ctx.viewManager.ownsWebContents(wcId)) {
+      return ctx;
+    }
+  }
+  return null;
+}
+
+function dismissActiveModal(ctx: WindowContext): void {
+  ctx.modalOverlay.close();
+  ctx.activeModalKind = null;
+  if (ctx.pendingModalResolve) {
+    const resolve = ctx.pendingModalResolve;
+    ctx.pendingModalResolve = null;
+    resolve(null);
+  }
+}
+
+function openOverlayModal(
+  ctx: WindowContext,
+  payload: ModalOpenPayload,
+): Promise<ModalResult | null> {
+  if (ctx.pendingModalResolve) {
+    ctx.pendingModalResolve(null);
+    ctx.pendingModalResolve = null;
+  }
+  ctx.activeModalKind = payload.kind;
+  return new Promise<ModalResult | null>((resolve) => {
+    ctx.pendingModalResolve = (result) => {
+      ctx.activeModalKind = null;
+      resolve(result);
+    };
+    ctx.modalOverlay.open(payload);
+  });
+}
+
+function scheduleRuntimeBroadcast(ctx: WindowContext): void {
+  if (ctx.runtimeBroadcastTimer !== null) return;
+  ctx.runtimeBroadcastTimer = setTimeout(() => {
+    ctx.runtimeBroadcastTimer = null;
+    if (ctx.win.isDestroyed()) return;
+    ctx.win.webContents.send(IPC.RUNTIME_UPDATE, ctx.viewManager.getRuntimeMap());
   }, 32);
 }
 
-function sendSnapshot(): void {
-  if (runtimeBroadcastTimer !== null) {
-    clearTimeout(runtimeBroadcastTimer);
-    runtimeBroadcastTimer = null;
-  }
-  if (!state || !mainWindow || mainWindow.isDestroyed()) return;
-  const activeSpaceId = state.activeSpaceId;
-  const surface =
-    currentSystemTheme?.background ??
-    state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ??
-    FALLBACK_BG;
-  if (surface !== lastWindowBg) {
-    lastWindowBg = surface;
-    mainWindow.setBackgroundColor(surface);
-  }
-  const snapshot: AppSnapshot = {
-    workspace: state,
-    runtime: viewManager?.getRuntimeMap() ?? {},
+function buildSnapshot(ctx: WindowContext): AppSnapshot {
+  return {
+    workspace: ctx.state,
+    runtime: ctx.viewManager.getRuntimeMap(),
     platform: process.platform,
-    ...(currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
+    ...(!ctx.isPrivate && currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
+    ...(ctx.isPrivate && ctx.privateLabel
+      ? {
+          privateSession: {
+            label: ctx.privateLabel,
+            sessionNumber: ctx.privateSessionNumber,
+          },
+        }
+      : {}),
   };
-  mainWindow.webContents.send(IPC.STATE_UPDATE, snapshot);
 }
 
-function broadcastState(persist = true): void {
+function sendSnapshot(ctx: WindowContext): void {
+  if (ctx.runtimeBroadcastTimer !== null) {
+    clearTimeout(ctx.runtimeBroadcastTimer);
+    ctx.runtimeBroadcastTimer = null;
+  }
+  if (ctx.win.isDestroyed()) return;
+  const activeSpaceId = ctx.state.activeSpaceId;
+  const surface =
+    (!ctx.isPrivate ? currentSystemTheme?.background : undefined) ??
+    ctx.state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ??
+    FALLBACK_BG;
+  if (surface !== ctx.lastWindowBg) {
+    ctx.lastWindowBg = surface;
+    ctx.win.setBackgroundColor(surface);
+  }
+  ctx.win.webContents.send(IPC.STATE_UPDATE, buildSnapshot(ctx));
+}
+
+function broadcastState(ctx: WindowContext, persist = true): void {
   syncApplicationMenu();
-  sendSnapshot();
-  if (persist && store && state) {
-    store.saveDebounced(state);
+  sendSnapshot(ctx);
+  if (persist && !ctx.isPrivate && store) {
+    store.saveDebounced(ctx.state);
   }
 }
 
-function showToast(message: string): void {
-  toastSeq += 1;
-  if (mainWindow && !mainWindow.isDestroyed()) {
-    mainWindow.webContents.send(IPC.TOAST, { id: toastSeq, message });
-  }
+function showToast(ctx: WindowContext | null, message: string): void {
+  if (!ctx || ctx.win.isDestroyed()) return;
+  ctx.toastSeq += 1;
+  ctx.win.webContents.send(IPC.TOAST, { id: ctx.toastSeq, message });
 }
 
-function syncWindowTitle(): void {
-  if (!mainWindow || mainWindow.isDestroyed()) return;
-  const activeTab = state ? getTabItem(state, state.activeTabId) : null;
-  const runtime = activeTab ? viewManager?.getRuntimeFor(activeTab.id) : undefined;
+function syncWindowTitle(ctx: WindowContext): void {
+  if (ctx.win.isDestroyed()) return;
+  const activeTab = getTabItem(ctx.state, ctx.state.activeTabId);
+  const runtime = activeTab ? ctx.viewManager.getRuntimeFor(activeTab.id) : undefined;
+  const suffix = ctx.isPrivate && ctx.privateLabel ? `${ctx.privateLabel} — Curve` : 'Curve';
   const title = formatWindowTitle(
     activeTab?.title,
     runtime?.currentUrl || activeTab?.url,
+    suffix,
   );
-  if (mainWindow.getTitle() !== title) {
-    mainWindow.setTitle(title);
+  if (ctx.win.getTitle() !== title) {
+    ctx.win.setTitle(title);
   }
 }
 
-function syncActiveView(): void {
-  if (!state || !viewManager) return;
-  linkPreview?.hide();
-  if (activeModalKind === 'http-auth' && modalOverlay?.isOpen()) {
-    dismissActiveModal();
+function syncActiveView(ctx: WindowContext): void {
+  ctx.linkPreview.hide();
+  if (ctx.activeModalKind === 'http-auth' && ctx.modalOverlay.isOpen()) {
+    dismissActiveModal(ctx);
   }
-  if (commandBar?.isOpen()) {
-    commandBar.close();
+  if (ctx.commandBar.isOpen()) {
+    ctx.commandBar.close();
   }
-  if (findBar?.isOpen()) {
-    findBar.close();
+  if (ctx.findBar.isOpen()) {
+    ctx.findBar.close();
   }
-  if (findTabId) {
-    viewManager.stopFindInPage(findTabId);
-    findTabId = null;
+  if (ctx.findTabId) {
+    ctx.viewManager.stopFindInPage(ctx.findTabId);
+    ctx.findTabId = null;
   }
-  const activeTab = getTabItem(state, state.activeTabId);
+  const activeTab = getTabItem(ctx.state, ctx.state.activeTabId);
   if (activeTab) {
-    tabHistory.record(state.activeSpaceId, activeTab.id);
-    viewManager.activateTab(activeTab);
+    ctx.tabHistory.record(ctx.state.activeSpaceId, activeTab.id);
+    ctx.viewManager.activateTab(activeTab);
   } else {
-    viewManager.deactivateCurrentView();
+    ctx.viewManager.deactivateCurrentView();
   }
-  syncWindowTitle();
+  syncWindowTitle(ctx);
 }
 
-function openCommandBar(mode: CommandBarMode): void {
-  if (!state) return;
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    createMainWindow(null);
+function openCommandBar(ctx: WindowContext | null, mode: CommandBarMode): void {
+  let target = ctx;
+  if (!target || target.win.isDestroyed()) {
+    target = ensureNormalWindow();
   }
-  if (!commandBar) return;
-  if (findBar?.isOpen()) {
-    closeFindBar(false);
+  if (!target) return;
+  if (target.findBar.isOpen()) {
+    closeFindBar(target, false);
   }
 
   let initialQuery = '';
-  if (mode === 'navigate' && state.activeTabId) {
-    const runtimeUrl = viewManager?.getRuntimeFor(state.activeTabId)?.currentUrl;
-    const activeTab = getTabItem(state, state.activeTabId);
+  if (mode === 'navigate' && target.state.activeTabId) {
+    const runtimeUrl = target.viewManager.getRuntimeFor(target.state.activeTabId)?.currentUrl;
+    const activeTab = getTabItem(target.state, target.state.activeTabId);
     initialQuery = runtimeUrl || activeTab?.url || '';
   }
 
-  commandBar.open({
+  target.commandBar.open({
     mode,
     initialQuery,
-    activeTabId: state.activeTabId,
-    activeSpaceId: state.activeSpaceId,
-    workspace: state,
-    runtime: viewManager?.getRuntimeMap() ?? {},
+    activeTabId: target.state.activeTabId,
+    activeSpaceId: target.state.activeSpaceId,
+    workspace: target.state,
+    runtime: target.viewManager.getRuntimeMap(),
     platform: process.platform,
-    ...(currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
+    isPrivate: target.isPrivate,
+    ...(!target.isPrivate && currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
   });
 }
 
 function getHistoryOpenPayload(): HistoryOpenPayload {
-  const activeSpaceAccent =
-    state?.spaces.find((s) => s.id === state?.activeSpaceId)?.theme.accent;
+  const ws = normalWindowCtx?.state ?? normalState;
+  const activeSpaceAccent = ws?.spaces.find((s) => s.id === ws.activeSpaceId)?.theme.accent;
   return {
     platform: process.platform,
     ...(activeSpaceAccent ? { accent: activeSpaceAccent } : {}),
@@ -314,83 +440,80 @@ function findHistoryTabInSpace(ws: WorkspaceState, spaceId: string): string | nu
 }
 
 function openHistoryTab(): void {
-  if (!state) return;
-  if (!mainWindow || mainWindow.isDestroyed()) {
-    createMainWindow(null);
+  const ctx = ensureNormalWindow();
+  if (!ctx) return;
+
+  if (ctx.commandBar.isOpen()) {
+    ctx.commandBar.close();
   }
-  if (commandBar?.isOpen()) {
-    commandBar.close();
-  }
-  if (downloadsOverlay?.isOpen()) {
-    downloadsOverlay.close();
+  if (ctx.downloadsOverlay.isOpen()) {
+    ctx.downloadsOverlay.close();
   }
 
-  const existingId = findHistoryTabInSpace(state, state.activeSpaceId);
+  const existingId = findHistoryTabInSpace(ctx.state, ctx.state.activeSpaceId);
   if (existingId) {
-    state = ops.activateTab(state, existingId);
-    syncActiveView();
-    viewManager?.focusHistoryView(existingId);
-    viewManager?.focusActiveView();
-    broadcastState();
-    return;
+    setWindowState(ctx, ops.activateTab(ctx.state, existingId));
+    syncActiveView(ctx);
+    ctx.viewManager.focusHistoryView(existingId);
+    ctx.viewManager.focusActiveView();
+    broadcastState(ctx);
+  } else {
+    const res = ops.createTab(ctx.state, {
+      url: HISTORY_URL,
+      title: 'History',
+      spaceId: ctx.state.activeSpaceId,
+      pinned: false,
+      activate: true,
+    });
+    setWindowState(ctx, res.state);
+    syncActiveView(ctx);
+    ctx.viewManager.focusActiveView();
+    broadcastState(ctx);
   }
 
-  const res = ops.createTab(state, {
-    url: HISTORY_URL,
-    title: 'History',
-    spaceId: state.activeSpaceId,
-    pinned: false,
-    activate: true,
-  });
-  state = res.state;
-  syncActiveView();
-  viewManager?.focusActiveView();
-  broadcastState();
+  if (ctx.win.isMinimized()) ctx.win.restore();
+  ctx.win.show();
+  ctx.win.focus();
 }
 
 function isValidClearRange(value: unknown): value is HistoryClearRange {
   return value === 'last-hour' || value === 'last-day' || value === 'last-week' || value === 'all';
 }
 
-function openFindBar(): void {
-  if (!state?.activeTabId || !viewManager || !findBar) return;
-  if (commandBar?.isOpen()) {
-    commandBar.close();
+function openFindBar(ctx: WindowContext): void {
+  if (!ctx.state.activeTabId) return;
+  if (ctx.commandBar.isOpen()) {
+    ctx.commandBar.close();
   }
-  findTabId = state.activeTabId;
-  findBar.open(viewManager.getViewportBounds(), lastFindQuery);
+  ctx.findTabId = ctx.state.activeTabId;
+  ctx.findBar.open(ctx.viewManager.getViewportBounds(), ctx.lastFindQuery);
 }
 
-function closeFindBar(focusTab = true): void {
-  if (findBar?.isOpen()) {
-    findBar.close();
+function closeFindBar(ctx: WindowContext, focusTab = true): void {
+  if (ctx.findBar.isOpen()) {
+    ctx.findBar.close();
   }
-  const targetTabId = findTabId ?? state?.activeTabId ?? null;
-  findTabId = null;
+  const targetTabId = ctx.findTabId ?? ctx.state.activeTabId ?? null;
+  ctx.findTabId = null;
   if (targetTabId) {
-    viewManager?.stopFindInPage(targetTabId);
+    ctx.viewManager.stopFindInPage(targetTabId);
   }
   if (focusTab) {
-    viewManager?.focusActiveView();
+    ctx.viewManager.focusActiveView();
   }
 }
 
-function findStep(forward: boolean): void {
-  if (!state?.activeTabId || !lastFindQuery) return;
-  if (!findBar?.isOpen()) {
-    openFindBar();
+function findStep(ctx: WindowContext, forward: boolean): void {
+  if (!ctx.state.activeTabId || !ctx.lastFindQuery) return;
+  if (!ctx.findBar.isOpen()) {
+    openFindBar(ctx);
   }
-  findTabId = state.activeTabId;
-  viewManager?.findInPage(state.activeTabId, lastFindQuery, {
+  ctx.findTabId = ctx.state.activeTabId;
+  ctx.viewManager.findInPage(ctx.state.activeTabId, ctx.lastFindQuery, {
     forward,
     findNext: true,
   });
 }
-
-let closedTabs: ClosedTabEntry[] = [];
-const tabHistory = new TabActivationHistory();
-let menuActions: MenuActions | null = null;
-let lastMenuSignature = '';
 
 function buildMenuSnapshot(ws: WorkspaceState): MenuWorkspaceSnapshot {
   return {
@@ -410,83 +533,85 @@ function buildMenuSnapshot(ws: WorkspaceState): MenuWorkspaceSnapshot {
 }
 
 function syncApplicationMenu(): void {
-  if (!state || !menuActions) return;
-  const snapshot = buildMenuSnapshot(state);
+  const ws = getFocusedWindowContext()?.state ?? normalState;
+  if (!ws || !menuActions) return;
+  const snapshot = buildMenuSnapshot(ws);
   const signature = JSON.stringify(snapshot);
   if (signature === lastMenuSignature) return;
   lastMenuSignature = signature;
   setupApplicationMenu(menuActions, snapshot);
 }
 
-function closeTabById(tabId: string, forceDelete = false): void {
-  if (!state) return;
-  const wasActive = state.activeTabId === tabId;
-  const activeSpaceId = state.activeSpaceId;
-  const res = closeTabAndRecord(state, closedTabs, tabId, forceDelete);
-  state = res.state;
-  closedTabs = res.stack;
-  tabHistory.removeEverywhere(tabId);
-  lastVisitByTabId.delete(tabId);
-  viewManager?.unloadTab(res.unloadedTabId);
+function closeTabById(ctx: WindowContext, tabId: string, forceDelete = false): void {
+  const wasActive = ctx.state.activeTabId === tabId;
+  const activeSpaceId = ctx.state.activeSpaceId;
+  const res = closeTabAndRecord(ctx.state, ctx.closedTabs, tabId, forceDelete);
+  setWindowState(ctx, res.state);
+  ctx.closedTabs = res.stack;
+  ctx.tabHistory.removeEverywhere(tabId);
+  ctx.lastVisitByTabId.delete(tabId);
+  ctx.viewManager.unloadTab(res.unloadedTabId);
 
   if (wasActive) {
-    const previousTabId = tabHistory.pickPrevious(activeSpaceId, (candidateId) => {
-      if (!state) return false;
-      const item = state.items[candidateId];
+    const previousTabId = ctx.tabHistory.pickPrevious(activeSpaceId, (candidateId) => {
+      const item = ctx.state.items[candidateId];
       if (!item || item.type !== 'tab') return false;
-      const loc = ops.findItemLocation(state, candidateId);
+      const loc = ops.findItemLocation(ctx.state, candidateId);
       if (!loc) return false;
       if (loc.section === 'unpinned') {
         return loc.spaceId === activeSpaceId;
       }
-      // Pinned or favorite tabs are only eligible if still loaded (not unloaded)
       if (loc.section === 'pinned' && loc.spaceId !== activeSpaceId) {
         return false;
       }
-      return viewManager ? viewManager.isTabLoaded(candidateId) : false;
+      return ctx.viewManager.isTabLoaded(candidateId);
     });
     if (previousTabId) {
-      state = ops.activateTab(state, previousTabId);
+      setWindowState(ctx, ops.activateTab(ctx.state, previousTabId));
     }
   }
 
-  syncActiveView();
-  broadcastState();
+  syncActiveView(ctx);
+  broadcastState(ctx);
 }
 
-function closeCurrentTab(forceDelete = false): void {
-  if (!state?.activeTabId) return;
-  closeTabById(state.activeTabId, forceDelete);
+function closeCurrentTab(ctx: WindowContext, forceDelete = false): void {
+  if (!ctx.state.activeTabId) {
+    if (ctx.isPrivate && !ctx.win.isDestroyed()) {
+      ctx.win.close();
+    }
+    return;
+  }
+  closeTabById(ctx, ctx.state.activeTabId, forceDelete);
 }
 
-function activateFavoriteByIndex(index: number): void {
-  if (!state) return;
-  const tabId = state.favoriteIds[index];
-  if (!tabId || state.items[tabId]?.type !== 'tab') return;
-  state = ops.activateTab(state, tabId);
-  syncActiveView();
-  broadcastState();
+function activateFavoriteByIndex(ctx: WindowContext, index: number): void {
+  if (ctx.isPrivate) return;
+  const tabId = ctx.state.favoriteIds[index];
+  if (!tabId || ctx.state.items[tabId]?.type !== 'tab') return;
+  setWindowState(ctx, ops.activateTab(ctx.state, tabId));
+  syncActiveView(ctx);
+  broadcastState(ctx);
 }
 
-function reopenClosedTab(): boolean {
-  if (!state) return false;
-  const res = restoreLastClosedTab(state, closedTabs);
-  closedTabs = res.stack;
+function reopenClosedTab(ctx: WindowContext): boolean {
+  const res = restoreLastClosedTab(ctx.state, ctx.closedTabs);
+  ctx.closedTabs = res.stack;
   if (!res.restored) return false;
-  state = res.state;
-  syncActiveView();
-  broadcastState();
+  setWindowState(ctx, res.state);
+  syncActiveView(ctx);
+  broadcastState(ctx);
   return true;
 }
 
-function undoOrReopenClosedTab(): void {
+function undoOrReopenClosedTab(ctx: WindowContext): void {
   const focused = webContents.getFocusedWebContents();
   if (!focused || focused.isDestroyed()) {
-    reopenClosedTab();
+    reopenClosedTab(ctx);
     return;
   }
 
-  if (closedTabs.length === 0) {
+  if (ctx.closedTabs.length === 0) {
     focused.undo();
     return;
   }
@@ -511,7 +636,7 @@ function undoOrReopenClosedTab(): void {
       if (isEditable) {
         if (!focused.isDestroyed()) focused.undo();
       } else {
-        reopenClosedTab();
+        reopenClosedTab(ctx);
       }
     })
     .catch(() => {
@@ -519,110 +644,114 @@ function undoOrReopenClosedTab(): void {
     });
 }
 
-function reloadCurrentTab(ignoreCache = false): void {
-  if (!state?.activeTabId) return;
-  viewManager?.reload(state.activeTabId, ignoreCache);
+function reloadCurrentTab(ctx: WindowContext, ignoreCache = false): void {
+  if (!ctx.state.activeTabId) return;
+  ctx.viewManager.reload(ctx.state.activeTabId, ignoreCache);
 }
 
-function goBackCurrentTab(): void {
-  if (!state?.activeTabId) return;
-  viewManager?.goBack(state.activeTabId);
+function goBackCurrentTab(ctx: WindowContext): void {
+  if (!ctx.state.activeTabId) return;
+  ctx.viewManager.goBack(ctx.state.activeTabId);
 }
 
-function goForwardCurrentTab(): void {
-  if (!state?.activeTabId) return;
-  viewManager?.goForward(state.activeTabId);
+function goForwardCurrentTab(ctx: WindowContext): void {
+  if (!ctx.state.activeTabId) return;
+  ctx.viewManager.goForward(ctx.state.activeTabId);
 }
 
-function toggleSidebar(): void {
-  if (!state) return;
-  state = {
-    ...state,
+function toggleSidebar(ctx: WindowContext): void {
+  setWindowState(ctx, {
+    ...ctx.state,
     sidebar: {
-      ...state.sidebar,
-      collapsed: !state.sidebar.collapsed,
+      ...ctx.state.sidebar,
+      collapsed: !ctx.state.sidebar.collapsed,
     },
-  };
-  viewManager?.setLayout(getLayout(state));
-  if (viewManager) {
-    findBar?.updateBounds(viewManager.getViewportBounds());
-  }
-  broadcastState();
+  });
+  ctx.viewManager.setLayout(getLayout(ctx.state));
+  ctx.findBar.updateBounds(ctx.viewManager.getViewportBounds());
+  broadcastState(ctx);
 }
 
-function copyUrl(explicitUrl?: string): void {
+function copyUrl(ctx: WindowContext, explicitUrl?: string): void {
   let targetUrl = explicitUrl?.trim() ?? '';
-  if (!targetUrl && state?.activeTabId) {
-    const runtimeUrl = viewManager?.getRuntimeFor(state.activeTabId)?.currentUrl;
-    const activeTab = getTabItem(state, state.activeTabId);
+  if (!targetUrl && ctx.state.activeTabId) {
+    const runtimeUrl = ctx.viewManager.getRuntimeFor(ctx.state.activeTabId)?.currentUrl;
+    const activeTab = getTabItem(ctx.state, ctx.state.activeTabId);
     targetUrl = (runtimeUrl || activeTab?.url || '').trim();
   }
   if (!targetUrl) return;
   clipboard.writeText(targetUrl);
-  showToast('Copied URL');
+  showToast(ctx, 'Copied URL');
 }
 
-function switchSpaceByIndex(index: number): void {
-  if (!state || index < 0 || index >= state.spaces.length) return;
-  const targetSpace = state.spaces[index];
-  if (!targetSpace || targetSpace.id === state.activeSpaceId) return;
-  state = ops.switchSpace(state, targetSpace.id);
-  syncActiveView();
-  broadcastState();
+function switchSpaceByIndex(ctx: WindowContext, index: number): void {
+  if (index < 0 || index >= ctx.state.spaces.length) return;
+  const targetSpace = ctx.state.spaces[index];
+  if (!targetSpace || targetSpace.id === ctx.state.activeSpaceId) return;
+  setWindowState(ctx, ops.switchSpace(ctx.state, targetSpace.id));
+  syncActiveView(ctx);
+  broadcastState(ctx);
 }
 
-function switchSpaceDelta(delta: -1 | 1): void {
-  if (!state || state.spaces.length <= 1) return;
-  const activeSpaceId = state.activeSpaceId;
-  const currentIndex = state.spaces.findIndex((s) => s.id === activeSpaceId);
+function switchSpaceDelta(ctx: WindowContext, delta: -1 | 1): void {
+  if (ctx.state.spaces.length <= 1) return;
+  const activeSpaceId = ctx.state.activeSpaceId;
+  const currentIndex = ctx.state.spaces.findIndex((s) => s.id === activeSpaceId);
   if (currentIndex === -1) return;
-  const nextIndex = (currentIndex + delta + state.spaces.length) % state.spaces.length;
-  const targetSpace = state.spaces[nextIndex];
-  if (!targetSpace || targetSpace.id === state.activeSpaceId) return;
-  state = ops.switchSpace(state, targetSpace.id);
-  syncActiveView();
-  broadcastState();
+  const nextIndex = (currentIndex + delta + ctx.state.spaces.length) % ctx.state.spaces.length;
+  const targetSpace = ctx.state.spaces[nextIndex];
+  if (!targetSpace || targetSpace.id === ctx.state.activeSpaceId) return;
+  setWindowState(ctx, ops.switchSpace(ctx.state, targetSpace.id));
+  syncActiveView(ctx);
+  broadcastState(ctx);
 }
 
 function openExternalUrlInTab(rawUrl: string): void {
   const trimmed = rawUrl.trim();
-  if (!isAllowedTabUrl(trimmed) || trimmed.toLowerCase() === 'about:blank') return;
+  if (!isAllowedTabUrl(trimmed) || trimmed.toLowerCase() === 'about:blank' || isHistoryUrl(trimmed)) {
+    return;
+  }
 
-  if (!state || !mainWindow || mainWindow.isDestroyed()) {
+  if (!normalState) {
     pendingExternalUrls.push(trimmed);
     return;
   }
 
-  const created = ops.createTab(state, {
+  const ctx = ensureNormalWindow();
+  if (!ctx) {
+    pendingExternalUrls.push(trimmed);
+    return;
+  }
+
+  const created = ops.createTab(ctx.state, {
     url: trimmed,
     pinned: false,
     activate: true,
   });
-  state = created.state;
-  syncActiveView();
-  broadcastState();
+  setWindowState(ctx, created.state);
+  syncActiveView(ctx);
+  broadcastState(ctx);
 
-  if (mainWindow.isMinimized()) mainWindow.restore();
-  mainWindow.show();
-  mainWindow.focus();
+  if (ctx.win.isMinimized()) ctx.win.restore();
+  ctx.win.show();
+  ctx.win.focus();
 }
 
 function makeDefaultBrowser(): void {
+  const targetCtx = normalWindowCtx ?? getFocusedWindowContext();
   if (process.platform === 'linux') {
-    // Unset BROWSER and XDG_CURRENT_DESKTOP so desktop routing wrappers
-    // (such as Omarchy's omarchy-browser.desktop) do not shadow mimeapps.list.
     const env = { ...process.env };
     delete env.BROWSER;
     delete env.XDG_CURRENT_DESKTOP;
     execFile('xdg-settings', ['set', 'default-web-browser', 'curve.desktop'], { env }, (err) => {
       if (!err) {
-        showToast('Curve is now your default browser');
+        showToast(targetCtx, 'Curve is now your default browser');
         return;
       }
       const httpOk = app.setAsDefaultProtocolClient('http');
       const httpsOk = app.setAsDefaultProtocolClient('https');
       if (httpOk && httpsOk) {
-        showToast('Curve is now your default browser');
+        showToast(targetCtx, 'Curve is now your default browser');
         return;
       }
       const opts: MessageBoxOptions = {
@@ -633,8 +762,8 @@ function makeDefaultBrowser(): void {
           'Run `npm run install:linux` (or `npm run install:arch` on Arch/Omarchy), then try again.',
         buttons: ['OK'],
       };
-      void (mainWindow && !mainWindow.isDestroyed()
-        ? dialog.showMessageBox(mainWindow, opts)
+      void (targetCtx && !targetCtx.win.isDestroyed()
+        ? dialog.showMessageBox(targetCtx.win, opts)
         : dialog.showMessageBox(opts));
     });
     return;
@@ -644,9 +773,59 @@ function makeDefaultBrowser(): void {
   app.setAsDefaultProtocolClient('https');
 }
 
-function openActiveTabDevTools(): void {
-  if (!state?.activeTabId) return;
-  viewManager?.openDevTools(state.activeTabId);
+function openActiveTabDevTools(ctx: WindowContext): void {
+  if (!ctx.state.activeTabId) return;
+  ctx.viewManager.openDevTools(ctx.state.activeTabId);
+}
+
+async function resetPrivateSession(ctx: WindowContext): Promise<void> {
+  if (!ctx.isPrivate || ctx.win.isDestroyed()) return;
+
+  const tabCount = countWorkspaceTabs(ctx.state);
+  let action: 'reload' | 'close' = 'close';
+
+  if (tabCount > 0) {
+    const result = await openOverlayModal(ctx, {
+      kind: 'new-private-session',
+      tabCount,
+    });
+    if (!result || result.kind !== 'new-private-session') {
+      return;
+    }
+    action = result.action;
+  }
+
+  if (ctx.win.isDestroyed()) return;
+
+  const reset = resetPrivateWorkspace(ctx.state, action);
+  const oldSession = ctx.tabSession;
+  const nextSession = session.fromPartition(createPrivatePartitionName());
+
+  ctx.tabSession = nextSession;
+  ctx.permissionController = installSessionPermissionHandlers(nextSession, () => ctx.win);
+  ctx.downloadManager.setSession(nextSession);
+  ctx.viewManager.setSession(nextSession);
+
+  ctx.closedTabs = [];
+  ctx.tabHistory = new TabActivationHistory();
+  ctx.lastFindQuery = '';
+  ctx.findTabId = null;
+  ctx.privateSessionNumber += 1;
+  ctx.state = reset.state;
+
+  void wipeEphemeralSession(oldSession);
+  if (ctx.uiSession) {
+    void wipeEphemeralSession(ctx.uiSession);
+  }
+
+  syncActiveView(ctx);
+  broadcastState(ctx, false);
+  showToast(
+    ctx,
+    action === 'reload' && tabCount > 0
+      ? 'Started new private session & reloaded tabs'
+      : 'Started new private session',
+  );
 }
 
 function buildArcDetectionSummary(detected: ArcDetectionInfo): string {
@@ -678,56 +857,63 @@ function buildArcDetectionSummary(detected: ArcDetectionInfo): string {
 }
 
 function applyArcSidebarImport(sidebarPath: string): ArcMigrationSummary | null {
+  const ctx = normalWindowCtx;
   try {
     const { state: importedState, summary } = importArcFromFile(sidebarPath);
 
-    if (commandBar?.isOpen()) {
-      commandBar.close();
+    if (ctx?.commandBar.isOpen()) {
+      ctx.commandBar.close();
     }
 
     const idsToUnload = new Set<string>();
-    if (state) {
-      for (const item of Object.values(state.items)) {
+    const prevState = ctx?.state ?? normalState;
+    if (prevState) {
+      for (const item of Object.values(prevState.items)) {
         if (item.type === 'tab') {
           idsToUnload.add(item.id);
         }
       }
     }
-    if (viewManager) {
-      for (const tabId of Object.keys(viewManager.getRuntimeMap())) {
+    if (ctx) {
+      for (const tabId of Object.keys(ctx.viewManager.getRuntimeMap())) {
         idsToUnload.add(tabId);
       }
       if (idsToUnload.size > 0) {
-        viewManager.unloadTabs(Array.from(idsToUnload));
+        ctx.viewManager.unloadTabs(Array.from(idsToUnload));
       }
-      viewManager.deactivateCurrentView();
+      ctx.viewManager.deactivateCurrentView();
     }
 
     const mergedState: WorkspaceState = {
       ...importedState,
-      ...(state?.arcPromptDismissed !== undefined
-        ? { arcPromptDismissed: state.arcPromptDismissed }
+      ...(prevState?.arcPromptDismissed !== undefined
+        ? { arcPromptDismissed: prevState.arcPromptDismissed }
         : {}),
-      ...(state?.arcSessionMigratedAt !== undefined
-        ? { arcSessionMigratedAt: state.arcSessionMigratedAt }
+      ...(prevState?.arcSessionMigratedAt !== undefined
+        ? { arcSessionMigratedAt: prevState.arcSessionMigratedAt }
         : {}),
     };
 
-    state = mergedState;
-    viewManager?.setLayout(getLayout(state));
-    syncActiveView();
-    store?.saveSync(state);
-    broadcastState(false);
+    normalState = mergedState;
+    if (ctx) {
+      ctx.state = mergedState;
+      ctx.viewManager.setLayout(getLayout(mergedState));
+      syncActiveView(ctx);
+      store?.saveSync(mergedState);
+      broadcastState(ctx, false);
+    } else {
+      store?.saveSync(mergedState);
+    }
 
     return summary;
   } catch (err) {
     const code =
       typeof err === 'object' && err !== null && 'code' in err ? err.code : undefined;
     if (code === 'ENOENT') {
-      showToast('Arc sidebar file not found');
+      showToast(ctx, 'Arc sidebar file not found');
     } else {
       const detail = err instanceof Error ? err.message : String(err);
-      showToast(`Failed to import from Arc: ${detail}`);
+      showToast(ctx, `Failed to import from Arc: ${detail}`);
     }
     return null;
   }
@@ -736,14 +922,14 @@ function applyArcSidebarImport(sidebarPath: string): ArcMigrationSummary | null 
 async function promptArcMigration(options?: {
   automatic?: boolean;
 }): Promise<ArcMigrationSummary | null> {
-  if (migrationPromptOpen || !state) return null;
+  if (migrationPromptOpen || !normalState) return null;
 
   if (options?.automatic) {
     if (
       process.env.CURVE_SKIP_ARC_PROMPT === '1' ||
-      state.arcPromptDismissed ||
-      state.arcMigratedAt ||
-      state.arcSessionMigratedAt
+      normalState.arcPromptDismissed ||
+      normalState.arcMigratedAt ||
+      normalState.arcSessionMigratedAt
     ) {
       return null;
     }
@@ -751,21 +937,22 @@ async function promptArcMigration(options?: {
 
   migrationPromptOpen = true;
   try {
+    const ctx = normalWindowCtx;
     const detected = detectArcInstallation();
     if (!detected) {
       if (!options?.automatic) {
-        showToast('No Arc browser data found on this machine');
+        showToast(ctx, 'No Arc browser data found on this machine');
       }
       return null;
     }
 
-    const targetWindow = mainWindow && !mainWindow.isDestroyed() ? mainWindow : null;
+    const targetWindow = ctx && !ctx.win.isDestroyed() ? ctx.win : null;
     if (options?.automatic && !targetWindow) {
       return null;
     }
 
-    if (commandBar?.isOpen()) {
-      commandBar.close();
+    if (ctx?.commandBar.isOpen()) {
+      ctx.commandBar.close();
     }
 
     const hasSessionData = detected.hasCookies || detected.hasStorage;
@@ -799,10 +986,14 @@ async function promptArcMigration(options?: {
 
     if (!hasSessionData) {
       if (response === 2) {
-        if (state) {
-          state = { ...state, arcPromptDismissed: true };
-          store?.saveSync(state);
-          broadcastState(false);
+        if (normalState) {
+          const updated = { ...normalState, arcPromptDismissed: true };
+          normalState = updated;
+          if (normalWindowCtx) {
+            normalWindowCtx.state = updated;
+            broadcastState(normalWindowCtx, false);
+          }
+          store?.saveSync(updated);
         }
         return null;
       }
@@ -812,6 +1003,7 @@ async function promptArcMigration(options?: {
       const summary = applyArcSidebarImport(detected.sidebarPath);
       if (summary) {
         showToast(
+          normalWindowCtx,
           `Migrated ${summary.spacesImported} spaces & ${summary.totalTabsImported} tabs from Arc`,
         );
       }
@@ -819,10 +1011,14 @@ async function promptArcMigration(options?: {
     }
 
     if (response === 3) {
-      if (state) {
-        state = { ...state, arcPromptDismissed: true };
-        store?.saveSync(state);
-        broadcastState(false);
+      if (normalState) {
+        const updated = { ...normalState, arcPromptDismissed: true };
+        normalState = updated;
+        if (normalWindowCtx) {
+          normalWindowCtx.state = updated;
+          broadcastState(normalWindowCtx, false);
+        }
+        store?.saveSync(updated);
       }
       return null;
     }
@@ -833,12 +1029,13 @@ async function promptArcMigration(options?: {
 
     if (response === 1) {
       if (!detected.hasSidebar) {
-        showToast('Arc sidebar file not found');
+        showToast(normalWindowCtx, 'Arc sidebar file not found');
         return null;
       }
       const summary = applyArcSidebarImport(detected.sidebarPath);
       if (summary) {
         showToast(
+          normalWindowCtx,
           `Migrated ${summary.spacesImported} spaces & ${summary.totalTabsImported} tabs from Arc`,
         );
       }
@@ -852,7 +1049,7 @@ async function promptArcMigration(options?: {
     }
 
     if (detected.hasCookies) {
-      showToast('Reading Arc cookies (approve macOS Keychain prompt)...');
+      showToast(normalWindowCtx, 'Reading Arc cookies (approve macOS Keychain prompt)...');
       let cookieRes: { total: number; imported: number; failed: number };
       try {
         cookieRes = await importArcCookiesIntoSession(
@@ -860,14 +1057,21 @@ async function promptArcMigration(options?: {
           detected.profileDir,
         );
       } catch {
-        showToast('Keychain access cancelled — Spaces & Tabs were imported without cookies');
+        showToast(
+          normalWindowCtx,
+          'Keychain access cancelled — Spaces & Tabs were imported without cookies',
+        );
         return summary;
       }
 
-      if (state) {
-        state = { ...state, arcSessionMigratedAt: Date.now() };
-        store?.saveSync(state);
-        broadcastState(false);
+      if (normalState) {
+        const updated = { ...normalState, arcSessionMigratedAt: Date.now() };
+        normalState = updated;
+        if (normalWindowCtx) {
+          normalWindowCtx.state = updated;
+          broadcastState(normalWindowCtx, false);
+        }
+        store?.saveSync(updated);
       }
 
       if (detected.hasStorage) {
@@ -877,12 +1081,12 @@ async function promptArcMigration(options?: {
           app.exit(0);
         } catch (err) {
           const detail = err instanceof Error ? err.message : String(err);
-          showToast(`Failed to schedule Arc storage migration: ${detail}`);
+          showToast(normalWindowCtx, `Failed to schedule Arc storage migration: ${detail}`);
         }
         return summary;
       }
 
-      showToast(`Migrated Arc spaces & ${cookieRes.imported} cookies`);
+      showToast(normalWindowCtx, `Migrated Arc spaces & ${cookieRes.imported} cookies`);
       return summary;
     }
 
@@ -893,7 +1097,7 @@ async function promptArcMigration(options?: {
         app.exit(0);
       } catch (err) {
         const detail = err instanceof Error ? err.message : String(err);
-        showToast(`Failed to schedule Arc storage migration: ${detail}`);
+        showToast(normalWindowCtx, `Failed to schedule Arc storage migration: ${detail}`);
       }
     }
 
@@ -906,67 +1110,70 @@ async function promptArcMigration(options?: {
   }
 }
 
-function handleShortcut(event: ShortcutEvent): void {
+function handleShortcut(ctx: WindowContext, event: ShortcutEvent): void {
   switch (event.kind) {
     case 'cmdbar-new':
-      openCommandBar('new-tab');
+      openCommandBar(ctx, 'new-tab');
       break;
     case 'cmdbar-nav':
-      openCommandBar('navigate');
+      openCommandBar(ctx, 'navigate');
+      break;
+    case 'new-private-window':
+      createPrivateWindow();
       break;
     case 'close-tab':
-      closeCurrentTab(false);
+      closeCurrentTab(ctx, false);
       break;
     case 'close-tab-force':
-      closeCurrentTab(true);
+      closeCurrentTab(ctx, true);
       break;
     case 'reopen-closed-tab':
-      reopenClosedTab();
+      reopenClosedTab(ctx);
       break;
     case 'reload':
-      reloadCurrentTab(false);
+      reloadCurrentTab(ctx, false);
       break;
     case 'reload-hard':
-      reloadCurrentTab(true);
+      reloadCurrentTab(ctx, true);
       break;
     case 'toggle-sidebar':
-      toggleSidebar();
+      toggleSidebar(ctx);
       break;
     case 'copy-url':
-      copyUrl();
+      copyUrl(ctx);
       break;
     case 'back':
-      goBackCurrentTab();
+      goBackCurrentTab(ctx);
       break;
     case 'forward':
-      goForwardCurrentTab();
+      goForwardCurrentTab(ctx);
       break;
     case 'devtools':
-      openActiveTabDevTools();
+      openActiveTabDevTools(ctx);
       break;
     case 'space-prev':
-      switchSpaceDelta(-1);
+      switchSpaceDelta(ctx, -1);
       break;
     case 'space-next':
-      switchSpaceDelta(1);
+      switchSpaceDelta(ctx, 1);
       break;
     case 'space-index':
-      switchSpaceByIndex(event.index);
+      switchSpaceByIndex(ctx, event.index);
       break;
     case 'favorite-index':
-      activateFavoriteByIndex(event.index);
+      activateFavoriteByIndex(ctx, event.index);
       break;
     case 'find':
-      openFindBar();
+      openFindBar(ctx);
       break;
     case 'find-next':
-      findStep(true);
+      findStep(ctx, true);
       break;
     case 'find-prev':
-      findStep(false);
+      findStep(ctx, false);
       break;
     case 'downloads':
-      downloadsOverlay?.toggle(downloadManager?.getDownloads() ?? []);
+      ctx.downloadsOverlay.toggle(ctx.downloadManager.getDownloads());
       break;
     case 'history':
       openHistoryTab();
@@ -977,7 +1184,6 @@ function handleShortcut(event: ShortcutEvent): void {
 function mapSidebarInputToShortcut(input: Input): ShortcutEvent | null {
   return matchShortcut(input);
 }
-
 
 function registerIpcHandlers(): void {
   if (ipcRegistered) return;
@@ -995,226 +1201,266 @@ function registerIpcHandlers(): void {
   };
   ipcMain.handle = authorizedHandle;
 
-  ipcMain.handle(IPC.GET_SNAPSHOT, (): AppSnapshot => {
-    if (!state) {
-      throw new Error('Workspace state is not initialized');
+  ipcMain.handle(IPC.GET_SNAPSHOT, (event): AppSnapshot => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) {
+      throw new Error('Window context is not initialized');
     }
-    return {
-      workspace: state,
-      runtime: viewManager?.getRuntimeMap() ?? {},
-      platform: process.platform,
-      ...(currentSystemTheme ? { systemTheme: currentSystemTheme } : {}),
-    };
+    return buildSnapshot(ctx);
   });
 
-  ipcMain.handle(IPC.ACTIVATE_TAB, (_event, tabId: string): void => {
-    if (!state) return;
-    state = ops.activateTab(state, tabId);
-    syncActiveView();
-    broadcastState();
+  ipcMain.handle(IPC.ACTIVATE_TAB, (event, tabId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    setWindowState(ctx, ops.activateTab(ctx.state, tabId));
+    syncActiveView(ctx);
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.CLOSE_TAB, (_event, tabId: string, forceDelete?: boolean): void => {
-    closeTabById(tabId, forceDelete ?? false);
+  ipcMain.handle(IPC.CLOSE_TAB, (event, tabId: string, forceDelete?: boolean): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    closeTabById(ctx, tabId, forceDelete ?? false);
   });
 
   ipcMain.handle(
     IPC.CREATE_TAB,
     (
-      _event,
+      event,
       url?: string,
       options?: { pinned?: boolean; folderId?: string; spaceId?: string },
     ): string => {
-      if (!state) return '';
+      const ctx = getWindowContextForEvent(event);
+      if (!ctx) return '';
       const trimmed = typeof url === 'string' ? url.trim() : '';
       let targetUrl = DEFAULT_NEW_TAB_URL;
       let targetTitle = DEFAULT_NEW_TAB_TITLE;
 
       if (trimmed.length > 0) {
-        const resolved = resolveNavigationInput(trimmed, state.searchEngineUrl);
+        const resolved = resolveNavigationInput(trimmed, ctx.state.searchEngineUrl);
+        if (ctx.isPrivate && isHistoryUrl(resolved.url)) {
+          openHistoryTab();
+          return '';
+        }
         targetUrl = resolved.url;
         targetTitle = resolved.displayLabel;
       }
 
-      const res = ops.createTab(state, {
+      const res = ops.createTab(ctx.state, {
         url: targetUrl,
         title: targetTitle,
-        spaceId: options?.spaceId ?? state.activeSpaceId,
+        spaceId: options?.spaceId ?? ctx.state.activeSpaceId,
         pinned: options?.pinned,
         folderId: options?.folderId,
         activate: true,
       });
-      state = res.state;
-      syncActiveView();
-      broadcastState();
+      setWindowState(ctx, res.state);
+      syncActiveView(ctx);
+      broadcastState(ctx);
       return res.tabId;
     },
   );
 
   ipcMain.handle(
     IPC.CREATE_FOLDER,
-    (_event, spaceId: string, title: string, parentFolderId?: string): string => {
-      if (!state) return '';
-      const res = ops.createFolder(state, { spaceId, title, parentFolderId });
-      state = res.state;
-      broadcastState();
+    (event, spaceId: string, title: string, parentFolderId?: string): string => {
+      const ctx = getWindowContextForEvent(event);
+      if (!ctx) return '';
+      const res = ops.createFolder(ctx.state, { spaceId, title, parentFolderId });
+      setWindowState(ctx, res.state);
+      broadcastState(ctx);
       return res.folderId;
     },
   );
 
-  ipcMain.handle(IPC.RENAME_ITEM, (_event, itemId: string, title: string): void => {
-    if (!state) return;
-    state = ops.renameItem(state, itemId, title);
-    broadcastState();
+  ipcMain.handle(IPC.RENAME_ITEM, (event, itemId: string, title: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    setWindowState(ctx, ops.renameItem(ctx.state, itemId, title));
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.DELETE_ITEM, (_event, itemId: string): void => {
-    if (!state) return;
-    const res = ops.deleteItem(state, itemId);
-    state = res.state;
+  ipcMain.handle(IPC.DELETE_ITEM, (event, itemId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    const res = ops.deleteItem(ctx.state, itemId);
+    setWindowState(ctx, res.state);
     if (res.deletedTabIds.length > 0) {
-      viewManager?.unloadTabs(res.deletedTabIds);
+      for (const id of res.deletedTabIds) {
+        ctx.lastVisitByTabId.delete(id);
+      }
+      ctx.viewManager.unloadTabs(res.deletedTabIds);
     }
-    syncActiveView();
-    broadcastState();
+    syncActiveView(ctx);
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.TOGGLE_FOLDER, (_event, folderId: string): void => {
-    if (!state) return;
-    state = ops.toggleFolderCollapsed(state, folderId);
-    broadcastState();
+  ipcMain.handle(IPC.TOGGLE_FOLDER, (event, folderId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    setWindowState(ctx, ops.toggleFolderCollapsed(ctx.state, folderId));
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.MOVE_ITEM, (_event, itemId: string, target: DropTarget): void => {
-    if (!state) return;
-    state = ops.moveItem(state, itemId, target);
-    broadcastState();
+  ipcMain.handle(IPC.MOVE_ITEM, (event, itemId: string, target: DropTarget): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    if (ctx.isPrivate && target.section === 'favorites') return;
+    setWindowState(ctx, ops.moveItem(ctx.state, itemId, target));
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.PIN_TOGGLE, (_event, tabId: string): void => {
-    if (!state) return;
-    state = ops.togglePinTab(state, tabId);
-    broadcastState();
+  ipcMain.handle(IPC.PIN_TOGGLE, (event, tabId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    setWindowState(ctx, ops.togglePinTab(ctx.state, tabId));
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.MOVE_TAB_TO_SPACE, (_event, itemId: string, targetSpaceId: string): void => {
-    if (!state) return;
-    state = ops.moveItemToSpace(state, itemId, targetSpaceId);
-    syncActiveView();
-    broadcastState();
+  ipcMain.handle(IPC.MOVE_TAB_TO_SPACE, (event, itemId: string, targetSpaceId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx || ctx.isPrivate) return;
+    setWindowState(ctx, ops.moveItemToSpace(ctx.state, itemId, targetSpaceId));
+    syncActiveView(ctx);
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.DUPLICATE_TAB, (_event, tabId: string): void => {
-    if (!state) return;
-    const res = ops.duplicateTab(state, tabId);
-    state = res.state;
+  ipcMain.handle(IPC.DUPLICATE_TAB, (event, tabId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    const res = ops.duplicateTab(ctx.state, tabId);
+    setWindowState(ctx, res.state);
     if (res.tabId) {
-      syncActiveView();
+      syncActiveView(ctx);
     }
-    broadcastState();
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.CLEAR_UNPINNED, (_event, spaceId: string): void => {
-    if (!state) return;
-    const res = ops.clearUnpinnedTabs(state, spaceId);
-    state = res.state;
+  ipcMain.handle(IPC.CLEAR_UNPINNED, (event, spaceId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    const res = ops.clearUnpinnedTabs(ctx.state, spaceId);
+    setWindowState(ctx, res.state);
     if (res.deletedTabIds.length > 0) {
-      viewManager?.unloadTabs(res.deletedTabIds);
+      for (const id of res.deletedTabIds) {
+        ctx.lastVisitByTabId.delete(id);
+      }
+      ctx.viewManager.unloadTabs(res.deletedTabIds);
     }
-    syncActiveView();
-    broadcastState();
+    syncActiveView(ctx);
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.SWITCH_SPACE, (_event, spaceId: string): void => {
-    if (!state) return;
-    state = ops.switchSpace(state, spaceId);
-    syncActiveView();
-    broadcastState();
+  ipcMain.handle(IPC.SWITCH_SPACE, (event, spaceId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx || ctx.isPrivate) return;
+    setWindowState(ctx, ops.switchSpace(ctx.state, spaceId));
+    syncActiveView(ctx);
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.CREATE_SPACE, (_event, title: string, accentHex?: string): string => {
-    if (!state) return '';
-    const res = ops.createSpace(state, title, accentHex);
-    state = res.state;
-    syncActiveView();
-    broadcastState();
+  ipcMain.handle(IPC.CREATE_SPACE, (event, title: string, accentHex?: string): string => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx || ctx.isPrivate) return '';
+    const res = ops.createSpace(ctx.state, title, accentHex);
+    setWindowState(ctx, res.state);
+    syncActiveView(ctx);
+    broadcastState(ctx);
     return res.spaceId;
   });
 
   ipcMain.handle(
     IPC.UPDATE_SPACE,
-    (_event, spaceId: string, patch: { title?: string; icon?: string; accentHex?: string }): void => {
-      if (!state) return;
-      state = ops.updateSpace(state, spaceId, patch);
-      broadcastState();
+    (
+      event,
+      spaceId: string,
+      patch: { title?: string; icon?: string; accentHex?: string },
+    ): void => {
+      const ctx = getWindowContextForEvent(event);
+      if (!ctx || ctx.isPrivate) return;
+      setWindowState(ctx, ops.updateSpace(ctx.state, spaceId, patch));
+      broadcastState(ctx);
     },
   );
 
-  ipcMain.handle(IPC.DELETE_SPACE, (_event, spaceId: string): void => {
-    if (!state) return;
-    const res = ops.deleteSpace(state, spaceId);
-    state = res.state;
+  ipcMain.handle(IPC.DELETE_SPACE, (event, spaceId: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx || ctx.isPrivate) return;
+    const res = ops.deleteSpace(ctx.state, spaceId);
+    setWindowState(ctx, res.state);
     if (res.deletedTabIds.length > 0) {
-      viewManager?.unloadTabs(res.deletedTabIds);
+      for (const id of res.deletedTabIds) {
+        ctx.lastVisitByTabId.delete(id);
+      }
+      ctx.viewManager.unloadTabs(res.deletedTabIds);
     }
-    syncActiveView();
-    broadcastState();
+    syncActiveView(ctx);
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.NAV_BACK, (): void => {
-    goBackCurrentTab();
+  ipcMain.handle(IPC.NAV_BACK, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) goBackCurrentTab(ctx);
   });
 
-  ipcMain.handle(IPC.NAV_FORWARD, (): void => {
-    goForwardCurrentTab();
+  ipcMain.handle(IPC.NAV_FORWARD, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) goForwardCurrentTab(ctx);
   });
 
-  ipcMain.handle(IPC.NAV_RELOAD, (_event, ignoreCache?: boolean): void => {
-    reloadCurrentTab(ignoreCache ?? false);
+  ipcMain.handle(IPC.NAV_RELOAD, (event, ignoreCache?: boolean): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) reloadCurrentTab(ctx, ignoreCache ?? false);
   });
 
-  ipcMain.handle(IPC.COPY_URL, (_event, url?: string): void => {
-    copyUrl(url);
+  ipcMain.handle(IPC.COPY_URL, (event, url?: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) copyUrl(ctx, url);
   });
 
-  ipcMain.handle(IPC.SET_SIDEBAR_WIDTH, (_event, width: number): void => {
-    if (!state || !Number.isFinite(width)) return;
+  ipcMain.handle(IPC.SET_SIDEBAR_WIDTH, (event, width: number): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx || !Number.isFinite(width)) return;
     const clamped = Math.round(Math.min(MAX_SIDEBAR_WIDTH, Math.max(MIN_SIDEBAR_WIDTH, width)));
-    if (clamped === state.sidebar.width) return;
-    state = {
-      ...state,
+    if (clamped === ctx.state.sidebar.width) return;
+    setWindowState(ctx, {
+      ...ctx.state,
       sidebar: {
-        ...state.sidebar,
+        ...ctx.state.sidebar,
         width: clamped,
       },
-    };
-    viewManager?.setLayout(getLayout(state));
-    if (viewManager) {
-      findBar?.updateBounds(viewManager.getViewportBounds());
-    }
-    broadcastState();
+    });
+    ctx.viewManager.setLayout(getLayout(ctx.state));
+    ctx.findBar.updateBounds(ctx.viewManager.getViewportBounds());
+    broadcastState(ctx);
   });
 
-  ipcMain.handle(IPC.TOGGLE_SIDEBAR, (): void => {
-    toggleSidebar();
+  ipcMain.handle(IPC.TOGGLE_SIDEBAR, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) toggleSidebar(ctx);
   });
 
-  ipcMain.handle(IPC.OPEN_COMMAND_BAR, (_event, mode: CommandBarMode): void => {
-    openCommandBar(mode);
+  ipcMain.handle(IPC.OPEN_COMMAND_BAR, (event, mode: CommandBarMode): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) openCommandBar(ctx, mode);
   });
 
-  ipcMain.handle(IPC.IMPORT_FROM_ARC, (): Promise<ArcMigrationSummary | null> => {
+  ipcMain.handle(IPC.IMPORT_FROM_ARC, (event): Promise<ArcMigrationSummary | null> => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx?.isPrivate) return Promise.resolve(null);
     return promptArcMigration({ automatic: false });
   });
 
-  ipcMain.handle(IPC.OPEN_DEVTOOLS, (): void => {
-    openActiveTabDevTools();
+  ipcMain.handle(IPC.OPEN_DEVTOOLS, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) openActiveTabDevTools(ctx);
   });
 
   ipcMain.handle(
     IPC.SHOW_CONTEXT_MENU,
-    (_ev, items: NativeContextMenuItem[]): Promise<string | null> => {
-      if (!mainWindow || mainWindow.isDestroyed()) {
+    (event, items: NativeContextMenuItem[]): Promise<string | null> => {
+      const ctx = getWindowContextForEvent(event);
+      if (!ctx || ctx.win.isDestroyed()) {
         return Promise.resolve(null);
       }
 
@@ -1247,9 +1493,8 @@ function registerIpcHandlers(): void {
 
         const menu = Menu.buildFromTemplate(toTemplate(items));
         menu.popup({
-          window: mainWindow ?? undefined,
+          window: ctx.win,
           callback: () => {
-            // Defer slightly so menu item click resolves before menu-will-close fallback
             setTimeout(() => finish(null), 0);
           },
         });
@@ -1257,63 +1502,93 @@ function registerIpcHandlers(): void {
     },
   );
 
-  ipcMain.handle(IPC.OPEN_MODAL, (_ev, payload: ModalOpenPayload): Promise<ModalResult | null> => {
-    return openOverlayModal(payload);
+  ipcMain.handle(IPC.OPEN_MODAL, (event, payload: ModalOpenPayload): Promise<ModalResult | null> => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return Promise.resolve(null);
+    return openOverlayModal(ctx, payload);
   });
 
-  ipcMain.handle(IPC.MODAL_SUBMIT, (_ev, result: ModalResult): void => {
-    modalOverlay?.close();
-    const resolve = pendingModalResolve;
-    pendingModalResolve = null;
+  ipcMain.handle(IPC.MODAL_SUBMIT, (event, result: ModalResult): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    ctx.modalOverlay.close();
+    const resolve = ctx.pendingModalResolve;
+    ctx.pendingModalResolve = null;
     resolve?.(result);
   });
 
-  ipcMain.handle(IPC.MODAL_CANCEL, (): void => {
-    modalOverlay?.close();
-    const resolve = pendingModalResolve;
-    pendingModalResolve = null;
+  ipcMain.handle(IPC.MODAL_CANCEL, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    ctx.modalOverlay.close();
+    const resolve = ctx.pendingModalResolve;
+    ctx.pendingModalResolve = null;
     resolve?.(null);
   });
 
-  ipcMain.handle(IPC.FIND_QUERY, (_event, text: string): void => {
-    lastFindQuery = text;
-    if (state?.activeTabId) {
+  ipcMain.handle(IPC.FIND_QUERY, (event, text: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    ctx.lastFindQuery = text;
+    if (ctx.state.activeTabId) {
       if (!text) {
-        viewManager?.stopFindInPage(state.activeTabId);
-        findBar?.sendResult({ activeMatchOrdinal: 0, matches: 0, finalUpdate: true });
+        ctx.viewManager.stopFindInPage(ctx.state.activeTabId);
+        ctx.findBar.sendResult({ activeMatchOrdinal: 0, matches: 0, finalUpdate: true });
       } else {
-        findTabId = state.activeTabId;
-        viewManager?.findInPage(state.activeTabId, text, { forward: true, findNext: false });
+        ctx.findTabId = ctx.state.activeTabId;
+        ctx.viewManager.findInPage(ctx.state.activeTabId, text, { forward: true, findNext: false });
       }
     }
   });
 
-  ipcMain.handle(IPC.FIND_STEP, (_event, forward: boolean): void => {
-    findStep(forward);
+  ipcMain.handle(IPC.FIND_STEP, (event, forward: boolean): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) findStep(ctx, forward);
   });
 
-  ipcMain.handle(IPC.FIND_CLOSE, (): void => {
-    closeFindBar(true);
+  ipcMain.handle(IPC.FIND_CLOSE, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) closeFindBar(ctx, true);
   });
 
-  ipcMain.handle(IPC.DOWNLOADS_GET, () => downloadManager?.getDownloads() ?? []);
-  ipcMain.handle(IPC.DOWNLOADS_OPEN_OVERLAY, (): void => {
-    downloadsOverlay?.open(downloadManager?.getDownloads() ?? []);
+  ipcMain.handle(IPC.DOWNLOADS_GET, (event) => {
+    const ctx = getWindowContextForEvent(event);
+    return ctx?.downloadManager.getDownloads() ?? [];
   });
-  ipcMain.handle(IPC.DOWNLOADS_CLOSE_OVERLAY, (): void => {
-    downloadsOverlay?.close();
+  ipcMain.handle(IPC.DOWNLOADS_OPEN_OVERLAY, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) ctx.downloadsOverlay.open(ctx.downloadManager.getDownloads());
   });
-  ipcMain.handle(IPC.DOWNLOAD_OPEN_FILE, (_ev, id: string): void => {
-    downloadManager?.openFile(id);
+  ipcMain.handle(IPC.DOWNLOADS_CLOSE_OVERLAY, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx) ctx.downloadsOverlay.close();
   });
-  ipcMain.handle(IPC.DOWNLOAD_SHOW_IN_FINDER, (_ev, id: string): void => {
-    downloadManager?.showInFinder(id);
+  ipcMain.handle(IPC.DOWNLOAD_OPEN_FILE, (event, id: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    ctx?.downloadManager.openFile(id);
   });
-  ipcMain.handle(IPC.DOWNLOAD_CANCEL, (_ev, id: string): void => {
-    downloadManager?.cancel(id);
+  ipcMain.handle(IPC.DOWNLOAD_SHOW_IN_FINDER, (event, id: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    ctx?.downloadManager.showInFinder(id);
   });
-  ipcMain.handle(IPC.DOWNLOAD_CLEAR_FINISHED, (): void => {
-    downloadManager?.clearFinished();
+  ipcMain.handle(IPC.DOWNLOAD_CANCEL, (event, id: string): void => {
+    const ctx = getWindowContextForEvent(event);
+    ctx?.downloadManager.cancel(id);
+  });
+  ipcMain.handle(IPC.DOWNLOAD_CLEAR_FINISHED, (event): void => {
+    const ctx = getWindowContextForEvent(event);
+    ctx?.downloadManager.clearFinished();
+  });
+
+  ipcMain.handle(IPC.NEW_PRIVATE_WINDOW, (): void => {
+    createPrivateWindow();
+  });
+
+  ipcMain.handle(IPC.PRIVATE_NEW_SESSION, async (event): Promise<void> => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx?.isPrivate) {
+      await resetPrivateSession(ctx);
+    }
   });
 
   ipcMain.handle(IPC.HISTORY_GET_INIT, (): HistoryOpenPayload => {
@@ -1324,133 +1599,155 @@ function registerIpcHandlers(): void {
     openHistoryTab();
   });
 
-  ipcMain.handle(IPC.HISTORY_SEARCH, (_ev, params?: HistorySearchParams) => {
+  ipcMain.handle(IPC.HISTORY_SEARCH, (event, params?: HistorySearchParams) => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx?.isPrivate) return { entries: [], totalCount: 0, hasMore: false };
     return historyStore?.search(params ?? {}) ?? { entries: [], totalCount: 0, hasMore: false };
   });
 
-  ipcMain.handle(IPC.HISTORY_SUGGEST, (_ev, query: string, limit?: number) => {
-    if (typeof query !== 'string') return [];
+  ipcMain.handle(IPC.HISTORY_SUGGEST, (event, query: string, limit?: number) => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx?.isPrivate || typeof query !== 'string') return [];
     const safeLimit = typeof limit === 'number' && Number.isFinite(limit) ? limit : 6;
     return historyStore?.searchSuggestions(query, safeLimit) ?? [];
   });
 
-  ipcMain.handle(IPC.HISTORY_DELETE_ENTRIES, (_ev, ids: number[]): number => {
-    if (!Array.isArray(ids) || !historyStore) return 0;
+  ipcMain.handle(IPC.HISTORY_DELETE_ENTRIES, (event, ids: number[]): number => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx?.isPrivate || !Array.isArray(ids) || !historyStore) return 0;
     const deleted = historyStore.deleteEntries(ids);
     if (deleted > 0) {
-      viewManager?.notifyHistoryViewsChanged();
-      showToast(`Deleted ${deleted} history ${deleted === 1 ? 'entry' : 'entries'}`);
+      normalWindowCtx?.viewManager.notifyHistoryViewsChanged();
+      showToast(normalWindowCtx, `Deleted ${deleted} history ${deleted === 1 ? 'entry' : 'entries'}`);
     }
     return deleted;
   });
 
-  ipcMain.handle(IPC.HISTORY_COUNT_RANGE, (_ev, range: unknown): number => {
-    if (!isValidClearRange(range) || !historyStore) return 0;
+  ipcMain.handle(IPC.HISTORY_COUNT_RANGE, (event, range: unknown): number => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx?.isPrivate || !isValidClearRange(range) || !historyStore) return 0;
     return historyStore.countRange(range);
   });
 
-  ipcMain.handle(IPC.HISTORY_CLEAR_RANGE, (_ev, range: unknown): number => {
-    if (!isValidClearRange(range) || !historyStore) return 0;
+  ipcMain.handle(IPC.HISTORY_CLEAR_RANGE, (event, range: unknown): number => {
+    const ctx = getWindowContextForEvent(event);
+    if (ctx?.isPrivate || !isValidClearRange(range) || !historyStore) return 0;
     const deleted = historyStore.clearRange(range);
     if (deleted > 0) {
-      viewManager?.notifyHistoryViewsChanged();
-      showToast(`Cleared ${deleted.toLocaleString()} history ${deleted === 1 ? 'entry' : 'entries'}`);
+      normalWindowCtx?.viewManager.notifyHistoryViewsChanged();
+      showToast(
+        normalWindowCtx,
+        `Cleared ${deleted.toLocaleString()} history ${deleted === 1 ? 'entry' : 'entries'}`,
+      );
     }
     return deleted;
   });
 
   ipcMain.handle(
     IPC.HISTORY_OPEN_URL,
-    (_ev, rawUrl: string, options?: { background?: boolean }): void => {
-      if (!state || typeof rawUrl !== 'string') return;
+    (event, rawUrl: string, options?: { background?: boolean }): void => {
+      const ctx = getWindowContextForEvent(event);
+      if (!ctx || ctx.isPrivate || typeof rawUrl !== 'string') return;
       const trimmed = rawUrl.trim();
       if (!isAllowedTabUrl(trimmed) || isHistoryUrl(trimmed)) return;
       const activate = !options?.background;
-      const res = ops.createTab(state, {
+      const res = ops.createTab(ctx.state, {
         url: trimmed,
-        spaceId: state.activeSpaceId,
+        spaceId: ctx.state.activeSpaceId,
         pinned: false,
         activate,
       });
-      state = res.state;
+      setWindowState(ctx, res.state);
       if (activate) {
-        syncActiveView();
-        viewManager?.focusActiveView();
+        syncActiveView(ctx);
+        ctx.viewManager.focusActiveView();
       }
-      broadcastState();
+      broadcastState(ctx);
     },
   );
 
   ipcMain.on(IPC.TAB_SWIPE_NAV, (event, direction: 'back' | 'forward'): void => {
     if (direction !== 'back' && direction !== 'forward') return;
-    viewManager?.navigateHistoryForActiveSender(event.sender, direction);
+    const ctx = findWindowContextByTabWebContents(event.sender.id);
+    ctx?.viewManager.navigateHistoryForActiveSender(event.sender, direction);
   });
 
-  ipcMain.handle(IPC.CMDBAR_ACTION, (_event, action: CommandBarAction): void => {
-    commandBar?.close();
-    if (!state) return;
+  ipcMain.handle(IPC.CMDBAR_ACTION, (event, action: CommandBarAction): void => {
+    const ctx = getWindowContextForEvent(event);
+    if (!ctx) return;
+    ctx.commandBar.close();
 
     switch (action.kind) {
       case 'dismiss': {
-        viewManager?.focusActiveView();
+        ctx.viewManager.focusActiveView();
         break;
       }
       case 'switch-tab': {
-        state = ops.activateTab(state, action.tabId);
-        syncActiveView();
-        viewManager?.focusActiveView();
-        broadcastState();
+        setWindowState(ctx, ops.activateTab(ctx.state, action.tabId));
+        syncActiveView(ctx);
+        ctx.viewManager.focusActiveView();
+        broadcastState(ctx);
         break;
       }
       case 'switch-space': {
-        state = ops.switchSpace(state, action.spaceId);
-        syncActiveView();
-        viewManager?.focusActiveView();
-        broadcastState();
+        if (ctx.isPrivate) break;
+        setWindowState(ctx, ops.switchSpace(ctx.state, action.spaceId));
+        syncActiveView(ctx);
+        ctx.viewManager.focusActiveView();
+        broadcastState(ctx);
         break;
       }
       case 'run-command': {
-        if (action.command === 'migrate-arc') {
+        if (action.command === 'migrate-arc' && !ctx.isPrivate) {
           void promptArcMigration({ automatic: false });
         } else if (action.command === 'open-history') {
           openHistoryTab();
+        } else if (action.command === 'new-private-window') {
+          createPrivateWindow();
         }
         break;
       }
       case 'navigate': {
         const trimmed = action.input.trim();
         if (trimmed.length === 0) {
-          viewManager?.focusActiveView();
+          ctx.viewManager.focusActiveView();
           break;
         }
-        const resolved = resolveNavigationInput(trimmed, state.searchEngineUrl);
-        const activeTab = getTabItem(state, state.activeTabId);
+        const resolved = resolveNavigationInput(trimmed, ctx.state.searchEngineUrl);
+        if (ctx.isPrivate && isHistoryUrl(resolved.url)) {
+          openHistoryTab();
+          break;
+        }
+        const activeTab = getTabItem(ctx.state, ctx.state.activeTabId);
 
-        if (action.mode === 'navigate' && state.activeTabId && activeTab) {
-          const targetTabId = state.activeTabId;
-          const isLoaded = Boolean(viewManager?.getRuntimeFor(targetTabId)?.loaded);
+        if (action.mode === 'navigate' && ctx.state.activeTabId && activeTab) {
+          const targetTabId = ctx.state.activeTabId;
+          const isLoaded = Boolean(ctx.viewManager.getRuntimeFor(targetTabId)?.loaded);
           if (!isLoaded) {
-            state = ops.updateTabMetadata(state, targetTabId, {
-              url: resolved.url,
-              title: resolved.displayLabel,
-            });
+            setWindowState(
+              ctx,
+              ops.updateTabMetadata(ctx.state, targetTabId, {
+                url: resolved.url,
+                title: resolved.displayLabel,
+              }),
+            );
           }
-          const targetTab = getTabItem(state, targetTabId) ?? activeTab;
-          viewManager?.navigateTab(targetTabId, resolved.url, targetTab);
-          viewManager?.focusActiveView();
-          broadcastState();
+          const targetTab = getTabItem(ctx.state, targetTabId) ?? activeTab;
+          ctx.viewManager.navigateTab(targetTabId, resolved.url, targetTab);
+          ctx.viewManager.focusActiveView();
+          broadcastState(ctx);
         } else {
-          const res = ops.createTab(state, {
+          const res = ops.createTab(ctx.state, {
             url: resolved.url,
             title: resolved.displayLabel,
-            spaceId: state.activeSpaceId,
+            spaceId: ctx.state.activeSpaceId,
             pinned: false,
             activate: true,
           });
-          state = res.state;
-          syncActiveView();
-          viewManager?.focusActiveView();
-          broadcastState();
+          setWindowState(ctx, res.state);
+          syncActiveView(ctx);
+          ctx.viewManager.focusActiveView();
+          broadcastState(ctx);
         }
         break;
       }
@@ -1463,22 +1760,40 @@ function resolveAppIconPath(): string | undefined {
   return fs.existsSync(candidate) ? candidate : undefined;
 }
 
-function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): BrowserWindow {
-  if (!state) {
-    throw new Error('Cannot create window before workspace state is loaded');
-  }
-
-  const activeSpaceId = state.activeSpaceId;
+function createBrowserWindowContext(options: {
+  isPrivate: boolean;
+  initialState: WorkspaceState;
+  tabSession: Session;
+  uiSession?: Session;
+  permissionController: PermissionController;
+  downloadManager?: DownloadManager;
+  privateLabel?: string;
+  autoMigratedSummary?: ArcMigrationSummary | null;
+  cascadeFrom?: BrowserWindow | null;
+}): WindowContext {
+  const { isPrivate, initialState, tabSession, uiSession, permissionController, privateLabel } =
+    options;
+  const activeSpaceId = initialState.activeSpaceId;
   const backgroundColor =
-    currentSystemTheme?.background ??
-    state.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ??
+    (!isPrivate ? currentSystemTheme?.background : undefined) ??
+    initialState.spaces.find((s) => s.id === activeSpaceId)?.theme.surface ??
     FALLBACK_BG;
-  lastWindowBg = backgroundColor;
   const windowIcon = process.platform === 'darwin' ? undefined : resolveAppIconPath();
+
+  let x: number | undefined;
+  let y: number | undefined;
+  if (options.cascadeFrom && !options.cascadeFrom.isDestroyed()) {
+    const [cx, cy] = options.cascadeFrom.getPosition();
+    if (cx !== undefined && cy !== undefined) {
+      x = cx + 28;
+      y = cy + 28;
+    }
+  }
 
   const win = new BrowserWindow({
     width: 1320,
     height: 860,
+    ...(x !== undefined && y !== undefined ? { x, y } : {}),
     minWidth: 680,
     minHeight: 440,
     backgroundColor,
@@ -1487,6 +1802,7 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     ...(process.platform === 'darwin' ? { trafficLightPosition: { x: 14, y: 14 } } : {}),
     ...(process.platform === 'linux' ? { autoHideMenuBar: true } : {}),
     webPreferences: {
+      ...(uiSession ? { session: uiSession } : {}),
       preload: path.join(__dirname, '../preload/sidebar-preload.js'),
       contextIsolation: true,
       nodeIntegration: false,
@@ -1494,165 +1810,227 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     },
   });
 
-  mainWindow = win;
-  registerTrustedUiView(win.webContents, path.join(__dirname, '../renderer/sidebar/index.html'));
+  const sidebarHtmlPath = path.join(__dirname, '../renderer/sidebar/index.html');
+  registerTrustedUiView(win.webContents, sidebarHtmlPath, win.id);
 
-  const vm = new ViewManager(win, {
-    onTabMetadataUpdate: (tabId, patch) => {
-      if (!state) return;
-      const next = ops.updateTabMetadata(state, tabId, patch);
-      if (next !== state) {
-        state = next;
-        broadcastState();
-      }
-      if (state.activeTabId === tabId) {
-        syncWindowTitle();
-      }
-    },
-    onRuntimeChange: () => {
-      syncWindowTitle();
-      scheduleRuntimeBroadcast();
-    },
-    onOpenNewTab: (url, activate) => {
-      if (!state) return;
-      const res = ops.createTab(state, {
-        url,
-        spaceId: state.activeSpaceId,
-        pinned: false,
-        activate,
-      });
-      state = res.state;
-      if (activate) {
-        syncActiveView();
-        viewManager?.focusActiveView();
-      }
-      broadcastState();
-    },
-    onRequestPopupPermission: async (sourceUrl) => {
-      if (!permissionController) return false;
-      return permissionController.requestOriginPermission(sourceUrl, 'popups');
-    },
-    onShortcut: (event) => {
-      handleShortcut(event);
-    },
-    onFindResult: (tabId, result) => {
-      if (state?.activeTabId === tabId && findBar?.isOpen()) {
-        findBar.sendResult(result);
-      }
-    },
-    onTargetUrlChange: (tabId, url) => {
-      if (!viewManager || !linkPreview) return;
-      if (
-        state?.activeTabId !== tabId ||
-        commandBar?.isOpen() ||
-        modalOverlay?.isOpen() ||
-        downloadsOverlay?.isOpen()
-      ) {
-        linkPreview.hide();
-        return;
-      }
-      linkPreview.update(url, viewManager.getViewportBounds());
-    },
-    onHistoryVisit: (tabId, visit) => {
-      if (!historyStore) return;
-      const visitId = historyStore.recordVisit(visit);
-      if (visitId !== null) {
-        lastVisitByTabId.set(tabId, { visitId, url: visit.url.trim() });
-        viewManager?.notifyHistoryViewsChanged();
-      }
-    },
-    onHistoryMetadata: (tabId, patch) => {
-      if (!historyStore) return;
-      const tracked = lastVisitByTabId.get(tabId);
-      if (!tracked || tracked.url !== patch.url.trim()) return;
-      if (historyStore.updateVisitMetadata(tracked.visitId, patch)) {
-        viewManager?.notifyHistoryViewsChanged();
-      }
-    },
-  }, {
-    tabPreloadPath: path.join(__dirname, '../preload/tab-preload.js'),
-    historyPage: {
-      preloadPath: path.join(__dirname, '../preload/history-preload.js'),
-      htmlPath: path.join(__dirname, '../renderer/history/index.html'),
-      getOpenPayload: getHistoryOpenPayload,
-    },
-  });
-  viewManager = vm;
-
-  const cb = new CommandBarController(
+  // Build controllers and attach them to ctx
+  const commandBar = new CommandBarController(
     win,
     path.join(__dirname, '../preload/commandbar-preload.js'),
     path.join(__dirname, '../renderer/commandbar/index.html'),
+    uiSession,
   );
-  commandBar = cb;
-
-  const fb = new FindBarController(
+  const findBar = new FindBarController(
     win,
     path.join(__dirname, '../preload/findbar-preload.js'),
     path.join(__dirname, '../renderer/findbar/index.html'),
+    uiSession,
   );
-  findBar = fb;
-
-  const lp = new LinkPreviewController(
+  const linkPreview = new LinkPreviewController(
     win,
     path.join(__dirname, '../preload/link-preview-preload.js'),
     path.join(__dirname, '../renderer/link-preview/index.html'),
+    uiSession,
   );
-  linkPreview = lp;
-
-  const mo = new ModalController(
+  const modalOverlay = new ModalController(
     win,
     path.join(__dirname, '../preload/modal-preload.js'),
     path.join(__dirname, '../renderer/modal/index.html'),
+    uiSession,
   );
-  modalOverlay = mo;
-
-  const dl = new DownloadsOverlayController(
+  const downloadsOverlay = new DownloadsOverlayController(
     win,
     path.join(__dirname, '../preload/downloads-preload.js'),
     path.join(__dirname, '../renderer/downloads/index.html'),
+    uiSession,
   );
-  downloadsOverlay = dl;
 
-  vm.setLayout(getLayout(state));
+  const downloadManager =
+    options.downloadManager ??
+    new DownloadManager(
+      () => (win.isDestroyed() ? null : win),
+      (downloads) => {
+        if (!win.isDestroyed()) {
+          win.webContents.send(IPC.DOWNLOADS_UPDATE, downloads);
+        }
+        downloadsOverlay.sendUpdate(downloads);
+      },
+      tabSession,
+    );
+  downloadManager.attach();
+
+  let ctx!: WindowContext;
+
+  const viewManager = new ViewManager(
+    win,
+    {
+      onTabMetadataUpdate: (tabId, patch) => {
+        const next = ops.updateTabMetadata(ctx.state, tabId, patch);
+        if (next !== ctx.state) {
+          setWindowState(ctx, next);
+          broadcastState(ctx);
+        }
+        if (ctx.state.activeTabId === tabId) {
+          syncWindowTitle(ctx);
+        }
+      },
+      onRuntimeChange: () => {
+        syncWindowTitle(ctx);
+        scheduleRuntimeBroadcast(ctx);
+      },
+      onOpenNewTab: (url, activate) => {
+        if (ctx.isPrivate && isHistoryUrl(url)) return;
+        const res = ops.createTab(ctx.state, {
+          url,
+          spaceId: ctx.state.activeSpaceId,
+          pinned: false,
+          activate,
+        });
+        setWindowState(ctx, res.state);
+        if (activate) {
+          syncActiveView(ctx);
+          ctx.viewManager.focusActiveView();
+        }
+        broadcastState(ctx);
+      },
+      onRequestPopupPermission: async (sourceUrl) => {
+        return ctx.permissionController.requestOriginPermission(sourceUrl, 'popups');
+      },
+      onShortcut: (event) => {
+        handleShortcut(ctx, event);
+      },
+      onFindResult: (tabId, result) => {
+        if (ctx.state.activeTabId === tabId && ctx.findBar.isOpen()) {
+          ctx.findBar.sendResult(result);
+        }
+      },
+      onTargetUrlChange: (tabId, url) => {
+        if (
+          ctx.state.activeTabId !== tabId ||
+          ctx.commandBar.isOpen() ||
+          ctx.modalOverlay.isOpen() ||
+          ctx.downloadsOverlay.isOpen()
+        ) {
+          ctx.linkPreview.hide();
+          return;
+        }
+        ctx.linkPreview.update(url, ctx.viewManager.getViewportBounds());
+      },
+      ...(!isPrivate
+        ? {
+            onHistoryVisit: (tabId, visit) => {
+              if (!historyStore) return;
+              const visitId = historyStore.recordVisit(visit);
+              if (visitId !== null) {
+                ctx.lastVisitByTabId.set(tabId, { visitId, url: visit.url.trim() });
+                ctx.viewManager.notifyHistoryViewsChanged();
+              }
+            },
+            onHistoryMetadata: (tabId, patch) => {
+              if (!historyStore) return;
+              const tracked = ctx.lastVisitByTabId.get(tabId);
+              if (!tracked || tracked.url !== patch.url.trim()) return;
+              if (historyStore.updateVisitMetadata(tracked.visitId, patch)) {
+                ctx.viewManager.notifyHistoryViewsChanged();
+              }
+            },
+          }
+        : {}),
+    },
+    {
+      tabPreloadPath: path.join(__dirname, '../preload/tab-preload.js'),
+      tabSession,
+      isolateFavicons: isPrivate,
+      ...(!isPrivate
+        ? {
+            historyPage: {
+              preloadPath: path.join(__dirname, '../preload/history-preload.js'),
+              htmlPath: path.join(__dirname, '../renderer/history/index.html'),
+              getOpenPayload: getHistoryOpenPayload,
+            },
+          }
+        : {}),
+    },
+  );
+
+  ctx = {
+    id: win.id,
+    win,
+    isPrivate,
+    ...(privateLabel ? { privateLabel } : {}),
+    privateSessionNumber: 1,
+    tabSession,
+    ...(uiSession ? { uiSession } : {}),
+    state: initialState,
+    viewManager,
+    commandBar,
+    findBar,
+    linkPreview,
+    modalOverlay,
+    downloadsOverlay,
+    downloadManager,
+    permissionController,
+    closedTabs: [],
+    tabHistory: new TabActivationHistory(),
+    lastVisitByTabId: new Map(),
+    pendingModalResolve: null,
+    activeModalKind: null,
+    lastFindQuery: '',
+    findTabId: null,
+    toastSeq: 0,
+    lastWindowBg: backgroundColor,
+    runtimeBroadcastTimer: null,
+    warmOverlaysTimer: null,
+  };
+
+  windows.set(ctx.id, ctx);
+  if (!isPrivate) {
+    normalWindowCtx = ctx;
+  }
+  lastFocusedWindowId = ctx.id;
+
+  viewManager.setLayout(getLayout(initialState));
+  syncWindowTitle(ctx);
+
+  win.on('focus', () => {
+    lastFocusedWindowId = ctx.id;
+    syncApplicationMenu();
+  });
 
   win.on('resize', () => {
-    if (!state) return;
-    viewManager?.setLayout(getLayout(state));
-    commandBar?.updateBounds();
-    modalOverlay?.updateBounds();
-    downloadsOverlay?.updateBounds();
-    if (viewManager) {
-      const bounds = viewManager.getViewportBounds();
-      findBar?.updateBounds(bounds);
-      linkPreview?.updateBounds(bounds);
-    }
+    ctx.viewManager.setLayout(getLayout(ctx.state));
+    ctx.commandBar.updateBounds();
+    ctx.modalOverlay.updateBounds();
+    ctx.downloadsOverlay.updateBounds();
+    const bounds = ctx.viewManager.getViewportBounds();
+    ctx.findBar.updateBounds(bounds);
+    ctx.linkPreview.updateBounds(bounds);
   });
 
   win.on('blur', () => {
-    linkPreview?.hide();
+    ctx.linkPreview.hide();
   });
 
   win.on('swipe', (_event, direction) => {
-    if (!state?.activeTabId) return;
+    if (!ctx.state.activeTabId) return;
     if (direction === 'right') {
-      viewManager?.goBack(state.activeTabId);
+      ctx.viewManager.goBack(ctx.state.activeTabId);
     } else if (direction === 'left') {
-      viewManager?.goForward(state.activeTabId);
+      ctx.viewManager.goForward(ctx.state.activeTabId);
     }
   });
 
   win.webContents.on('before-input-event', (event, input) => {
     if (input.type === 'keyDown' && input.key === 'Escape') {
-      if (commandBar?.isOpen()) {
+      if (ctx.commandBar.isOpen()) {
         event.preventDefault();
-        commandBar.close();
-        viewManager?.focusActiveView();
+        ctx.commandBar.close();
+        ctx.viewManager.focusActiveView();
         return;
       }
-      if (findBar?.isOpen()) {
+      if (ctx.findBar.isOpen()) {
         event.preventDefault();
-        closeFindBar(true);
+        closeFindBar(ctx, true);
         return;
       }
     }
@@ -1660,89 +2038,155 @@ function createMainWindow(autoMigratedSummary: ArcMigrationSummary | null): Brow
     const shortcut = mapSidebarInputToShortcut(input);
     if (shortcut) {
       event.preventDefault();
-      handleShortcut(shortcut);
+      handleShortcut(ctx, shortcut);
     }
   });
 
   win.webContents.once('did-finish-load', () => {
-    if (!state || win.isDestroyed()) return;
-    if (pendingStorageMigration) {
+    if (win.isDestroyed()) return;
+    if (!isPrivate && pendingStorageMigration) {
       pendingStorageMigration = null;
-      state = { ...state, arcSessionMigratedAt: Date.now() };
-      store?.saveSync(state);
-      broadcastState(false);
-      showToast('Migrated Arc logins & site storage');
+      const updated = { ...ctx.state, arcSessionMigratedAt: Date.now() };
+      setWindowState(ctx, updated);
+      store?.saveSync(updated);
+      broadcastState(ctx, false);
+      showToast(ctx, 'Migrated Arc logins & site storage');
     } else {
-      sendSnapshot();
+      sendSnapshot(ctx);
     }
-    const activeTab = getTabItem(state, state.activeTabId);
+    const activeTab = getTabItem(ctx.state, ctx.state.activeTabId);
     if (activeTab) {
-      viewManager?.activateTab(activeTab);
+      ctx.viewManager.activateTab(activeTab);
     }
-    if (autoMigratedSummary) {
+    if (!isPrivate && options.autoMigratedSummary) {
       showToast(
-        `Migrated ${autoMigratedSummary.spacesImported} spaces & ${autoMigratedSummary.totalTabsImported} tabs from Arc`,
+        ctx,
+        `Migrated ${options.autoMigratedSummary.spacesImported} spaces & ${options.autoMigratedSummary.totalTabsImported} tabs from Arc`,
       );
     }
-    setTimeout(() => {
-      void promptArcMigration({ automatic: true });
-    }, 400);
-    if (warmOverlaysTimer !== null) {
-      clearTimeout(warmOverlaysTimer);
+    if (!isPrivate) {
+      setTimeout(() => {
+        void promptArcMigration({ automatic: true });
+      }, 400);
     }
-    warmOverlaysTimer = setTimeout(() => {
-      warmOverlaysTimer = null;
+    if (ctx.warmOverlaysTimer !== null) {
+      clearTimeout(ctx.warmOverlaysTimer);
+    }
+    ctx.warmOverlaysTimer = setTimeout(() => {
+      ctx.warmOverlaysTimer = null;
       if (win.isDestroyed()) return;
-      if (commandBar === cb) cb.warm();
-      if (findBar === fb) fb.warm();
+      ctx.commandBar.warm();
+      ctx.findBar.warm();
     }, 1500);
   });
 
   win.on('closed', () => {
-    if (warmOverlaysTimer !== null) {
-      clearTimeout(warmOverlaysTimer);
-      warmOverlaysTimer = null;
+    if (ctx.warmOverlaysTimer !== null) {
+      clearTimeout(ctx.warmOverlaysTimer);
+      ctx.warmOverlaysTimer = null;
     }
-    if (runtimeBroadcastTimer !== null) {
-      clearTimeout(runtimeBroadcastTimer);
-      runtimeBroadcastTimer = null;
+    if (ctx.runtimeBroadcastTimer !== null) {
+      clearTimeout(ctx.runtimeBroadcastTimer);
+      ctx.runtimeBroadcastTimer = null;
     }
-    if (commandBar === cb) {
-      cb.destroy();
-      commandBar = null;
+    if (ctx.pendingModalResolve) {
+      ctx.pendingModalResolve(null);
+      ctx.pendingModalResolve = null;
     }
-    if (findBar === fb) {
-      fb.destroy();
-      findBar = null;
+    ctx.commandBar.destroy();
+    ctx.findBar.destroy();
+    ctx.linkPreview.destroy();
+    ctx.modalOverlay.destroy();
+    ctx.downloadsOverlay.destroy();
+    ctx.viewManager.destroyAll();
+
+    if (ctx.isPrivate) {
+      ctx.downloadManager.detach();
+      void wipeEphemeralSession(ctx.tabSession);
+      if (ctx.uiSession) {
+        void wipeEphemeralSession(ctx.uiSession);
+      }
     }
-    if (linkPreview === lp) {
-      lp.destroy();
-      linkPreview = null;
+
+    windows.delete(ctx.id);
+    if (normalWindowCtx === ctx) {
+      normalWindowCtx = null;
     }
-    if (modalOverlay === mo) {
-      mo.destroy();
-      modalOverlay = null;
+    if (lastFocusedWindowId === ctx.id) {
+      lastFocusedWindowId = normalWindowCtx?.id ?? null;
     }
-    if (downloadsOverlay === dl) {
-      dl.destroy();
-      downloadsOverlay = null;
-    }
-    if (pendingModalResolve) {
-      pendingModalResolve(null);
-      pendingModalResolve = null;
-    }
-    if (viewManager === vm) {
-      vm.destroyAll();
-      viewManager = null;
-    }
-    if (mainWindow === win) {
-      mainWindow = null;
-    }
+    syncApplicationMenu();
   });
 
-  void win.loadFile(path.join(__dirname, '../renderer/sidebar/index.html'));
+  void win.loadFile(sidebarHtmlPath);
+  return ctx;
+}
 
-  return win;
+function ensureNormalWindow(autoMigratedSummary: ArcMigrationSummary | null = null): WindowContext | null {
+  if (normalWindowCtx && !normalWindowCtx.win.isDestroyed()) {
+    return normalWindowCtx;
+  }
+  if (!normalState) return null;
+
+  if (!defaultPermissionController) {
+    defaultPermissionController = installSessionPermissionHandlers(
+      session.defaultSession,
+      () => (normalWindowCtx && !normalWindowCtx.win.isDestroyed() ? normalWindowCtx.win : null),
+    );
+  }
+
+  if (!defaultDownloadManager) {
+    defaultDownloadManager = new DownloadManager(
+      () => (normalWindowCtx && !normalWindowCtx.win.isDestroyed() ? normalWindowCtx.win : null),
+      (downloads) => {
+        if (normalWindowCtx && !normalWindowCtx.win.isDestroyed()) {
+          normalWindowCtx.win.webContents.send(IPC.DOWNLOADS_UPDATE, downloads);
+          normalWindowCtx.downloadsOverlay.sendUpdate(downloads);
+        }
+      },
+      session.defaultSession,
+    );
+    defaultDownloadManager.attach();
+  }
+
+  return createBrowserWindowContext({
+    isPrivate: false,
+    initialState: normalState,
+    tabSession: session.defaultSession,
+    permissionController: defaultPermissionController,
+    downloadManager: defaultDownloadManager,
+    autoMigratedSummary,
+  });
+}
+
+function createPrivateWindow(): WindowContext {
+  privateWindowSeq += 1;
+  const windowNum = privateWindowSeq;
+  const label = `Private #${windowNum}`;
+  const partition = createPrivatePartitionName();
+  const privateSession = session.fromPartition(partition);
+  const privateUiSession = createLockedPrivateUiSession();
+  const initialState = createPrivateWorkspaceState(windowNum, {
+    searchEngineUrl: normalState?.searchEngineUrl,
+    sidebarWidth: normalState?.sidebar.width,
+  });
+
+  let createdWin: BrowserWindow | null = null;
+  const permController = installSessionPermissionHandlers(privateSession, () => createdWin);
+  const focusedWin = BrowserWindow.getFocusedWindow() ?? normalWindowCtx?.win ?? null;
+
+  const ctx = createBrowserWindowContext({
+    isPrivate: true,
+    initialState,
+    tabSession: privateSession,
+    uiSession: privateUiSession,
+    permissionController: permController,
+    privateLabel: label,
+    cascadeFrom: focusedWin,
+  });
+  createdWin = ctx.win;
+  syncApplicationMenu();
+  return ctx;
 }
 
 function bootstrap(): void {
@@ -1775,25 +2219,18 @@ function bootstrap(): void {
     app.on('second-instance', (_event, commandLine) => {
       const externalUrls = extractExternalUrlsFromArgv(commandLine);
       if (externalUrls.length > 0) {
-        if ((!mainWindow || mainWindow.isDestroyed()) && state) {
-          createMainWindow(null);
-        }
         for (const url of externalUrls) {
           openExternalUrlInTab(url);
         }
         return;
       }
-      if (!mainWindow || mainWindow.isDestroyed()) {
-        if (state) {
-          createMainWindow(null);
-        }
-        return;
+      const ctx = ensureNormalWindow();
+      if (!ctx) return;
+      if (ctx.win.isMinimized()) {
+        ctx.win.restore();
       }
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore();
-      }
-      mainWindow.show();
-      mainWindow.focus();
+      ctx.win.show();
+      ctx.win.focus();
     });
   }
 
@@ -1816,16 +2253,20 @@ function bootstrap(): void {
       }
     };
 
-    const isActiveTabSender = Boolean(
-      senderContents && viewManager?.isActiveTabWebContents(senderContents.id),
-    );
+    const ownerCtx =
+      (senderContents ? findWindowContextByTabWebContents(senderContents.id) : null) ??
+      (authInfo.isProxy ? getFocusedWindowContext() : null);
 
-    if (!authInfo.isProxy && !isActiveTabSender) {
+    if (!ownerCtx || ownerCtx.win.isDestroyed()) {
       finish();
       return;
     }
 
-    if (!mainWindow || mainWindow.isDestroyed() || !modalOverlay) {
+    const isActiveTabSender = Boolean(
+      senderContents && ownerCtx.viewManager.isActiveTabWebContents(senderContents.id),
+    );
+
+    if (!authInfo.isProxy && !isActiveTabSender) {
       finish();
       return;
     }
@@ -1845,28 +2286,27 @@ function bootstrap(): void {
         if (
           settled ||
           (senderContents && senderContents.isDestroyed()) ||
-          !mainWindow ||
-          mainWindow.isDestroyed()
+          ownerCtx.win.isDestroyed()
         ) {
           finish();
           return;
         }
         if (
           !authInfo.isProxy &&
-          (!senderContents || !viewManager?.isActiveTabWebContents(senderContents.id))
+          (!senderContents || !ownerCtx.viewManager.isActiveTabWebContents(senderContents.id))
         ) {
           finish();
           return;
         }
 
         const onDestroyed = () => {
-          dismissActiveModal();
+          dismissActiveModal(ownerCtx);
           finish();
         };
         senderContents?.once('destroyed', onDestroyed);
 
         try {
-          const result = await openOverlayModal({
+          const result = await openOverlayModal(ownerCtx, {
             kind: 'http-auth',
             ...promptInfo,
           });
@@ -1891,50 +2331,39 @@ function bootstrap(): void {
 
   app.on('activate', () => {
     if (isQuitting) return;
-    if (!mainWindow || mainWindow.isDestroyed()) {
-      if (state) {
-        createMainWindow(null);
-      }
-    } else {
-      if (mainWindow.isMinimized()) {
-        mainWindow.restore();
-      }
-      mainWindow.show();
-      mainWindow.focus();
+    if (windows.size === 0) {
+      ensureNormalWindow();
+      return;
     }
+    const target = getFocusedWindowContext() ?? ensureNormalWindow();
+    if (!target) return;
+    if (target.win.isMinimized()) {
+      target.win.restore();
+    }
+    target.win.show();
+    target.win.focus();
   });
 
   app.on('before-quit', () => {
     isQuitting = true;
     omarchyThemeWatcher?.dispose();
     omarchyThemeWatcher = null;
-    if (store && state) {
-      store.saveSync(state);
+    if (store && normalState) {
+      store.saveSync(normalState);
     }
-    if (commandBar) {
-      commandBar.destroy();
-      commandBar = null;
+    for (const ctx of Array.from(windows.values())) {
+      ctx.commandBar.destroy();
+      ctx.findBar.destroy();
+      ctx.linkPreview.destroy();
+      ctx.modalOverlay.destroy();
+      ctx.downloadsOverlay.destroy();
+      ctx.viewManager.destroyAll();
+      if (ctx.isPrivate) {
+        ctx.downloadManager.detach();
+      }
     }
-    if (findBar) {
-      findBar.destroy();
-      findBar = null;
-    }
-    if (linkPreview) {
-      linkPreview.destroy();
-      linkPreview = null;
-    }
-    if (modalOverlay) {
-      modalOverlay.destroy();
-      modalOverlay = null;
-    }
-    if (downloadsOverlay) {
-      downloadsOverlay.destroy();
-      downloadsOverlay = null;
-    }
-    if (viewManager) {
-      viewManager.destroyAll();
-      viewManager = null;
-    }
+    windows.clear();
+    normalWindowCtx = null;
     if (historyStore) {
       historyStore.close();
       historyStore = null;
@@ -1953,7 +2382,9 @@ function bootstrap(): void {
       omarchyThemeWatcher = new OmarchyThemeWatcher((theme) => {
         currentSystemTheme = theme;
         applySystemNativeTheme(theme);
-        sendSnapshot();
+        if (normalWindowCtx && !normalWindowCtx.win.isDestroyed()) {
+          sendSnapshot(normalWindowCtx);
+        }
       });
       currentSystemTheme = omarchyThemeWatcher.start();
       applySystemNativeTheme(currentSystemTheme);
@@ -1961,39 +2392,84 @@ function bootstrap(): void {
 
     store = new WorkspaceStore();
     const loaded = store.load();
-    state = loaded.state;
+    normalState = loaded.state;
 
     historyStore = new HistoryStore(path.join(app.getPath('userData'), 'history.sqlite'));
 
     registerIpcHandlers();
 
     menuActions = {
-      openCommandBar,
-      openFindBar,
-      findStep,
+      openCommandBar: (mode) => openCommandBar(getFocusedWindowContext(), mode),
+      openNewPrivateWindow: () => {
+        createPrivateWindow();
+      },
+      openFindBar: () => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) openFindBar(ctx);
+      },
+      findStep: (forward) => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) findStep(ctx, forward);
+      },
       toggleDownloads: () => {
-        downloadsOverlay?.toggle(downloadManager?.getDownloads() ?? []);
+        const ctx = getFocusedWindowContext();
+        if (ctx) ctx.downloadsOverlay.toggle(ctx.downloadManager.getDownloads());
       },
       openHistory: () => {
         openHistoryTab();
       },
-      closeCurrentTab,
-      reopenClosedTab: () => {
-        reopenClosedTab();
+      closeCurrentTab: (forceDelete) => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) closeCurrentTab(ctx, forceDelete ?? false);
       },
-      undoOrReopenClosedTab,
-      reloadCurrentTab,
-      goBack: goBackCurrentTab,
-      goForward: goForwardCurrentTab,
-      toggleSidebar,
-      copyCurrentUrl: () => copyUrl(),
-      activateFavoriteByIndex,
-      switchSpaceByIndex,
-      switchSpaceDelta,
-      openDevTools: openActiveTabDevTools,
+      reopenClosedTab: () => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) reopenClosedTab(ctx);
+      },
+      undoOrReopenClosedTab: () => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) undoOrReopenClosedTab(ctx);
+      },
+      reloadCurrentTab: (ignoreCache) => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) reloadCurrentTab(ctx, ignoreCache ?? false);
+      },
+      goBack: () => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) goBackCurrentTab(ctx);
+      },
+      goForward: () => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) goForwardCurrentTab(ctx);
+      },
+      toggleSidebar: () => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) toggleSidebar(ctx);
+      },
+      copyCurrentUrl: () => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) copyUrl(ctx);
+      },
+      activateFavoriteByIndex: (index) => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) activateFavoriteByIndex(ctx, index);
+      },
+      switchSpaceByIndex: (index) => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) switchSpaceByIndex(ctx, index);
+      },
+      switchSpaceDelta: (delta) => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) switchSpaceDelta(ctx, delta);
+      },
+      openDevTools: () => {
+        const ctx = getFocusedWindowContext();
+        if (ctx) openActiveTabDevTools(ctx);
+      },
       openSidebarDevTools: () => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.openDevTools({ mode: 'detach' });
+        const ctx = getFocusedWindowContext();
+        if (ctx && !ctx.win.isDestroyed()) {
+          ctx.win.webContents.openDevTools({ mode: 'detach' });
         }
       },
       importFromArc: () => {
@@ -2006,28 +2482,16 @@ function bootstrap(): void {
     };
     syncApplicationMenu();
 
-    downloadManager = new DownloadManager(
-      () => mainWindow,
-      (downloads) => {
-        if (mainWindow && !mainWindow.isDestroyed()) {
-          mainWindow.webContents.send(IPC.DOWNLOADS_UPDATE, downloads);
-        }
-        downloadsOverlay?.sendUpdate(downloads);
-      },
-    );
-    downloadManager.attach();
-
-    createMainWindow(loaded.autoMigratedSummary);
+    ensureNormalWindow(loaded.autoMigratedSummary);
     while (pendingExternalUrls.length > 0) {
       const nextUrl = pendingExternalUrls.shift();
       if (nextUrl) openExternalUrlInTab(nextUrl);
     }
-    permissionController = installSessionPermissionHandlers(
-      session.defaultSession,
-      () => mainWindow,
-    );
 
-    initAutoUpdater(() => mainWindow, showToast);
+    initAutoUpdater(
+      () => (normalWindowCtx && !normalWindowCtx.win.isDestroyed() ? normalWindowCtx.win : null),
+      (msg) => showToast(normalWindowCtx ?? getFocusedWindowContext(), msg),
+    );
   });
 }
 

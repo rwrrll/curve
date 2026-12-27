@@ -19,7 +19,8 @@ export type ShortcutEvent =
         | 'find-next'
         | 'find-prev'
         | 'downloads'
-        | 'history';
+        | 'history'
+        | 'new-private-window';
     }
   | { kind: 'space-index'; index: number }
   | { kind: 'favorite-index'; index: number };
@@ -85,6 +86,7 @@ export function matchShortcut(
     if (code === 'KeyW' || key === 'w') return { kind: 'close-tab-force' };
     if (code === 'KeyT' || key === 't') return { kind: 'reopen-closed-tab' };
     if (code === 'KeyG' || key === 'g') return { kind: 'find-prev' };
+    if (code === 'KeyN' || key === 'n') return { kind: 'new-private-window' };
   }
 
   if (primary && input.alt && !input.shift) {
