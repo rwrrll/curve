@@ -36,8 +36,8 @@ conflicts=('curve')
 options=('!strip' '!debug')
 source_x86_64=("https://github.com/rwrrll/curve/releases/download/v${pkgver}/Curve-${pkgver}-linux-x64.tar.gz")
 source_aarch64=("https://github.com/rwrrll/curve/releases/download/v${pkgver}/Curve-${pkgver}-linux-arm64.tar.gz")
-sha256sums_x86_64=('SKIP')
-sha256sums_aarch64=('SKIP')
+sha256sums_x86_64=('UNSET_POPULATED_BY_RELEASE_CI')
+sha256sums_aarch64=('UNSET_POPULATED_BY_RELEASE_CI')
 
 package() {
   local _arch='x64'
