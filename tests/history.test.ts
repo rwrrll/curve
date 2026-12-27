@@ -20,7 +20,7 @@ import {
 
 function withTempStore(
   fn: (store: HistoryStore, dbPath: string) => void,
-  options?: { maxEntries?: number; coalesceWindowMs?: number },
+  options?: { maxEntries?: number; maxFaviconBytes?: number; coalesceWindowMs?: number },
 ): void {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-history-test-'));
   const dbPath = path.join(dir, 'history.sqlite');
@@ -336,6 +336,62 @@ describe('HistoryStore (SQLite)', () => {
         );
       },
       { maxEntries: 5, coalesceWindowMs: 0 },
+    );
+  });
+
+  it('deduplicates favicons by hash, enforces aggregate byte budget, and cleans orphans', () => {
+    const iconA = `data:image/png;base64,${'A'.repeat(600)}`;
+    const iconB = `data:image/png;base64,${'B'.repeat(600)}`;
+    const iconC = `data:image/png;base64,${'C'.repeat(600)}`;
+
+    withTempStore(
+      (store) => {
+        const base = 1_700_000_000_000;
+        // Multiple visits sharing iconA only store one deduplicated favicon row
+        const id1 = store.recordVisit({
+          url: 'https://a.example/1',
+          title: 'A1',
+          favicon: iconA,
+          visitedAt: base,
+        })!;
+        const id2 = store.recordVisit({
+          url: 'https://a.example/2',
+          title: 'A2',
+          favicon: iconA,
+          visitedAt: base + 1000,
+        })!;
+        assert.equal(store.getFaviconStats().count, 1);
+
+        // Adding iconB stays within 1500-byte budget
+        store.recordVisit({
+          url: 'https://b.example/1',
+          title: 'B1',
+          favicon: iconB,
+          visitedAt: base + 2000,
+        });
+        assert.equal(store.getFaviconStats().count, 2);
+
+        // Adding iconC exceeds 1500-byte budget and evicts least-recently-used iconA
+        store.recordVisit({
+          url: 'https://c.example/1',
+          title: 'C1',
+          favicon: iconC,
+          visitedAt: base + 3000,
+        });
+        const stats = store.getFaviconStats();
+        assert.equal(stats.count, 2);
+        assert.ok(stats.totalBytes <= 1500);
+
+        const entries = store.search().entries;
+        assert.equal(entries.find((e) => e.id === id1)?.favicon, undefined);
+        assert.equal(entries.find((e) => e.id === id2)?.favicon, undefined);
+        assert.equal(entries.find((e) => e.url === 'https://c.example/1')?.favicon, iconC);
+
+        // Clearing all history removes all orphaned favicons
+        store.clearRange('all');
+        assert.deepEqual(store.getFaviconStats(), { count: 0, totalBytes: 0 });
+      },
+      { maxFaviconBytes: 1500, coalesceWindowMs: 0 },
     );
   });
 });
