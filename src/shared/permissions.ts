@@ -1,5 +1,41 @@
 export type PermissionDecision = 'allow' | 'deny';
 
+export interface SitePermissionEntry {
+  key: string;
+  label: string;
+  decision: PermissionDecision;
+  sensitiveCapture: boolean;
+}
+
+const SENSITIVE_CAPTURE_KEYS = new Set(['media:audio', 'media:video', 'display-capture']);
+
+export const PERMISSION_KEY_LABELS: Record<string, string> = {
+  'media:video': 'Camera',
+  'media:audio': 'Microphone',
+  'display-capture': 'Screen Sharing',
+  mediaKeySystem: 'Protected Media (DRM)',
+  geolocation: 'Location',
+  notifications: 'Notifications',
+  midi: 'MIDI Devices',
+  midiSysex: 'MIDI SysEx',
+  pointerLock: 'Pointer Lock',
+  'clipboard-read': 'Clipboard Read',
+  'clipboard-sanitized-write': 'Clipboard Write',
+  hid: 'HID Devices',
+  serial: 'Serial Ports',
+  usb: 'USB Devices',
+  'window-management': 'Window Management',
+  popups: 'Pop-ups',
+};
+
+export function getPermissionKeyLabel(key: string): string {
+  return PERMISSION_KEY_LABELS[key] ?? key;
+}
+
+export function isSensitiveCaptureKey(key: string): boolean {
+  return SENSITIVE_CAPTURE_KEYS.has(key);
+}
+
 const AUTO_ALLOW_PERMISSIONS: Record<string, true> = {
   fullscreen: true,
 };
@@ -150,13 +186,64 @@ export class PermissionPolicyStore {
     return this.getDecision(origin, permission, mediaTypes) === 'allow';
   }
 
-  clearOrigin(origin: string): void {
-    const prefix = `${origin}\0`;
-    for (const key of this.decisions.keys()) {
+  clearOrigin(origin: string): boolean {
+    const normalized = normalizePermissionOrigin(origin) ?? origin;
+    const prefix = `${normalized}\0`;
+    let removed = false;
+    for (const key of Array.from(this.decisions.keys())) {
       if (key.startsWith(prefix)) {
         this.decisions.delete(key);
+        removed = true;
       }
     }
+    return removed;
+  }
+
+  revokePermissionKey(rawOrigin: string | undefined, permKey: string): boolean {
+    const origin = normalizePermissionOrigin(rawOrigin);
+    if (!origin) return false;
+    return this.decisions.delete(this.makeKey(origin, permKey));
+  }
+
+  listOriginPermissions(rawOrigin: string | undefined): SitePermissionEntry[] {
+    const origin = normalizePermissionOrigin(rawOrigin);
+    if (!origin) return [];
+    const prefix = `${origin}\0`;
+    const entries: SitePermissionEntry[] = [];
+    for (const [compoundKey, decision] of this.decisions.entries()) {
+      if (!compoundKey.startsWith(prefix)) continue;
+      const permKey = compoundKey.slice(prefix.length);
+      entries.push({
+        key: permKey,
+        label: getPermissionKeyLabel(permKey),
+        decision,
+        sensitiveCapture: isSensitiveCaptureKey(permKey),
+      });
+    }
+    entries.sort((a, b) => a.label.localeCompare(b.label));
+    return entries;
+  }
+
+  getAllPermissionsByOrigin(): Record<string, SitePermissionEntry[]> {
+    const byOrigin: Record<string, SitePermissionEntry[]> = {};
+    for (const [compoundKey, decision] of this.decisions.entries()) {
+      const sepIdx = compoundKey.indexOf('\0');
+      if (sepIdx <= 0) continue;
+      const origin = compoundKey.slice(0, sepIdx);
+      const permKey = compoundKey.slice(sepIdx + 1);
+      const list = byOrigin[origin] ?? [];
+      list.push({
+        key: permKey,
+        label: getPermissionKeyLabel(permKey),
+        decision,
+        sensitiveCapture: isSensitiveCaptureKey(permKey),
+      });
+      byOrigin[origin] = list;
+    }
+    for (const list of Object.values(byOrigin)) {
+      list.sort((a, b) => a.label.localeCompare(b.label));
+    }
+    return byOrigin;
   }
 }
 

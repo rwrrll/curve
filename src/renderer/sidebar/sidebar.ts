@@ -12,6 +12,7 @@ import type {
   TabRuntimeState,
   WorkspaceState,
 } from '../../shared/types';
+import { normalizePermissionOrigin, type SitePermissionEntry } from '../../shared/permissions';
 import { isSafeInlineFaviconDataUri } from '../../shared/private-session';
 import {
   getConnectionSecurityState,
@@ -281,28 +282,57 @@ const ICON_SPECS = {
 };
 
 let lastUrlSecurityState: ConnectionSecurityState | null = null;
+let currentActiveOrigin: string | null = null;
+let currentActivePermissions: SitePermissionEntry[] = [];
 
-function setUrlSecurityIndicator(security: ConnectionSecurityState): void {
-  if (lastUrlSecurityState === security) return;
-  lastUrlSecurityState = security;
+function setUrlSecurityIndicator(
+  security: ConnectionSecurityState,
+  origin: string | null,
+  permissions: SitePermissionEntry[],
+): void {
+  currentActiveOrigin = origin;
+  currentActivePermissions = permissions;
+
+  const activeCapture = permissions.filter((p) => p.decision === 'allow' && p.sensitiveCapture);
+  const hasAnyPermissions = permissions.length > 0;
 
   els.urlPill.classList.toggle('is-insecure', security === 'insecure');
   els.urlPill.classList.toggle('is-secure', security === 'secure');
+  els.urlPill.classList.toggle('has-active-capture', activeCapture.length > 0);
+  els.urlPill.classList.toggle(
+    'has-site-permissions',
+    activeCapture.length === 0 && hasAnyPermissions,
+  );
+  els.urlPillIcon.classList.toggle('is-interactive', origin !== null);
 
-  const spec =
-    security === 'insecure'
-      ? ICON_SPECS.warning
-      : security === 'secure'
-        ? ICON_SPECS.lock
-        : ICON_SPECS.search;
-  els.urlPillIcon.replaceChildren(createSvgIcon(spec.size, spec.paths));
+  if (lastUrlSecurityState !== security) {
+    lastUrlSecurityState = security;
+    const spec =
+      security === 'insecure'
+        ? ICON_SPECS.warning
+        : security === 'secure'
+          ? ICON_SPECS.lock
+          : ICON_SPECS.search;
+    els.urlPillIcon.replaceChildren(createSvgIcon(spec.size, spec.paths));
+  }
+
+  let iconTooltip = '';
+  if (activeCapture.length > 0) {
+    const names = activeCapture.map((p) => p.label).join(', ');
+    iconTooltip = `Active: ${names} · Click to manage or revoke`;
+  } else if (security === 'insecure') {
+    iconTooltip = hasAnyPermissions
+      ? 'Not secure (HTTP) · Click to manage permissions'
+      : 'Not secure · Unencrypted HTTP connection';
+  } else if (security === 'secure') {
+    iconTooltip = hasAnyPermissions
+      ? 'Secure (HTTPS) · Click to manage permissions'
+      : 'Connection is secure (HTTPS) · Site info';
+  }
+
   setTooltip(
     els.urlPillIcon,
-    security === 'insecure'
-      ? 'Not secure · Unencrypted HTTP connection'
-      : security === 'secure'
-        ? 'Connection is secure (HTTPS)'
-        : '',
+    iconTooltip,
     security === 'insecure' ? 'warning' : 'default',
   );
   els.urlPill.setAttribute(
@@ -313,6 +343,50 @@ function setUrlSecurityIndicator(security: ConnectionSecurityState): void {
         ? 'Address bar — Secure (HTTPS)'
         : 'Address bar',
   );
+}
+
+async function openSitePermissionsMenu(): Promise<void> {
+  const origin = currentActiveOrigin;
+  if (!origin) return;
+
+  const security = lastUrlSecurityState;
+  const host = getDisplayHost(origin) || origin;
+  const items: NativeContextMenuItem[] = [
+    {
+      label:
+        security === 'insecure'
+          ? `Not secure (HTTP) — ${host}`
+          : `Secure connection (HTTPS) — ${host}`,
+      enabled: false,
+    },
+    { type: 'separator' },
+  ];
+
+  if (currentActivePermissions.length === 0) {
+    items.push({ label: 'No site permissions set', enabled: false });
+  } else {
+    for (const perm of currentActivePermissions) {
+      const statusLabel = perm.decision === 'allow' ? 'Allowed' : 'Blocked';
+      const actionVerb = perm.decision === 'allow' ? 'Revoke' : 'Clear';
+      items.push({
+        id: `revoke:${perm.key}`,
+        label: `${perm.label}: ${statusLabel} (${actionVerb})`,
+      });
+    }
+    items.push({ type: 'separator' });
+    items.push({
+      id: 'revoke-all',
+      label: `Reset All Permissions for ${host}`,
+    });
+  }
+
+  const chosen = await window.arcSidebar.showContextMenu(items);
+  if (!chosen) return;
+  if (chosen === 'revoke-all') {
+    await window.arcSidebar.revokeSitePermission(origin);
+  } else if (chosen.startsWith('revoke:')) {
+    await window.arcSidebar.revokeSitePermission(origin, chosen.slice('revoke:'.length));
+  }
 }
 
 function isSafeFaviconUrl(url: string | undefined): url is string {
@@ -470,7 +544,9 @@ function renderTopNavAndUrl(snapshot: AppSnapshot): void {
   if (activeTab) {
     const effectiveUrl = getEffectiveTabUrl(activeTab, activeRuntime);
     const security = getConnectionSecurityState(effectiveUrl);
-    setUrlSecurityIndicator(security);
+    const activeOrigin = normalizePermissionOrigin(effectiveUrl);
+    const originPerms = (activeOrigin && snapshot.sitePermissions?.[activeOrigin]) || [];
+    setUrlSecurityIndicator(security, activeOrigin, originPerms);
 
     const urlParts = splitDisplayUrlParts(effectiveUrl);
     if (urlParts) {
@@ -501,7 +577,7 @@ function renderTopNavAndUrl(snapshot: AppSnapshot): void {
     );
     els.btnCopyUrl.hidden = !effectiveUrl;
   } else {
-    setUrlSecurityIndicator('neutral');
+    setUrlSecurityIndicator('neutral', null, []);
     els.urlPillText.textContent = 'Search or enter URL...';
     els.urlPillText.classList.add('placeholder');
     setTooltip(els.urlPill, 'Search or enter URL');
@@ -1612,6 +1688,11 @@ function setupStaticListeners(): void {
     void window.arcSidebar.openDevTools();
   });
 
+  els.urlPillIcon.addEventListener('click', (ev) => {
+    if (!currentActiveOrigin) return;
+    ev.stopPropagation();
+    void openSitePermissionsMenu();
+  });
   els.urlPill.addEventListener('click', () => {
     void window.arcSidebar.openCommandBar('navigate');
   });

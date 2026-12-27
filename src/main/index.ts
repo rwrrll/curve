@@ -86,6 +86,11 @@ import {
 } from './menu';
 import { ModalController } from './modal-view';
 import { OmarchyThemeWatcher } from './omarchy-theme';
+import {
+  getPermissionKeyLabel,
+  isSensitiveCaptureKey,
+  normalizePermissionOrigin,
+} from '../shared/permissions';
 import { installSessionPermissionHandlers, type PermissionController } from './permissions';
 import { WorkspaceStore } from './store';
 import { checkForUpdates, initAutoUpdater } from './updater';
@@ -280,6 +285,7 @@ function scheduleRuntimeBroadcast(ctx: WindowContext): void {
 }
 
 function buildSnapshot(ctx: WindowContext): AppSnapshot {
+  const sitePermissions = ctx.permissionController.store.getAllPermissionsByOrigin();
   return {
     workspace: ctx.state,
     runtime: ctx.viewManager.getRuntimeMap(),
@@ -293,6 +299,7 @@ function buildSnapshot(ctx: WindowContext): AppSnapshot {
           },
         }
       : {}),
+    ...(Object.keys(sitePermissions).length > 0 ? { sitePermissions } : {}),
   };
 }
 
@@ -802,7 +809,12 @@ async function resetPrivateSession(ctx: WindowContext): Promise<void> {
   const nextSession = session.fromPartition(createPrivatePartitionName());
 
   ctx.tabSession = nextSession;
-  ctx.permissionController = installSessionPermissionHandlers(nextSession, () => ctx.win);
+  ctx.permissionController = installSessionPermissionHandlers(
+    nextSession,
+    () => ctx.win,
+    undefined,
+    () => sendSnapshot(ctx),
+  );
   ctx.downloadManager.setSession(nextSession);
   ctx.viewManager.setSession(nextSession);
 
@@ -1595,6 +1607,45 @@ function registerIpcHandlers(): void {
     }
   });
 
+  ipcMain.handle(
+    IPC.REVOKE_SITE_PERMISSION,
+    (event, rawOrigin: string, permKey?: string): void => {
+      const ctx = getWindowContextForEvent(event);
+      if (!ctx) return;
+      const origin = normalizePermissionOrigin(rawOrigin);
+      if (!origin) return;
+
+      const beforeEntries = ctx.permissionController.store.listOriginPermissions(origin);
+      const revokingActiveCapture = permKey
+        ? beforeEntries.some(
+            (e) => e.key === permKey && e.decision === 'allow' && isSensitiveCaptureKey(e.key),
+          )
+        : beforeEntries.some((e) => e.decision === 'allow' && isSensitiveCaptureKey(e.key));
+
+      const changed = ctx.permissionController.revokePermission(origin, permKey);
+      if (!changed) return;
+
+      const host = new URL(origin).host;
+      let reloadedActive = false;
+      if (revokingActiveCapture && ctx.state.activeTabId) {
+        const activeRuntime = ctx.viewManager.getRuntimeMap()[ctx.state.activeTabId];
+        const activeOrigin = normalizePermissionOrigin(activeRuntime?.currentUrl);
+        if (activeOrigin === origin) {
+          ctx.viewManager.reload(ctx.state.activeTabId);
+          reloadedActive = true;
+        }
+      }
+
+      const targetLabel = permKey ? getPermissionKeyLabel(permKey) : 'all permissions';
+      showToast(
+        ctx,
+        reloadedActive
+          ? `Revoked ${targetLabel} for ${host} (reloaded tab)`
+          : `Cleared ${targetLabel} for ${host}`,
+      );
+    },
+  );
+
   ipcMain.handle(IPC.HISTORY_GET_INIT, (): HistoryOpenPayload => {
     return getHistoryOpenPayload();
   });
@@ -2140,6 +2191,12 @@ function ensureNormalWindow(autoMigratedSummary: ArcMigrationSummary | null = nu
     defaultPermissionController = installSessionPermissionHandlers(
       session.defaultSession,
       () => (normalWindowCtx && !normalWindowCtx.win.isDestroyed() ? normalWindowCtx.win : null),
+      undefined,
+      () => {
+        if (normalWindowCtx && !normalWindowCtx.win.isDestroyed()) {
+          sendSnapshot(normalWindowCtx);
+        }
+      },
     );
   }
 
@@ -2180,7 +2237,17 @@ function createPrivateWindow(): WindowContext {
   });
 
   let createdWin: BrowserWindow | null = null;
-  const permController = installSessionPermissionHandlers(privateSession, () => createdWin);
+  let createdCtx: WindowContext | null = null;
+  const permController = installSessionPermissionHandlers(
+    privateSession,
+    () => createdWin,
+    undefined,
+    () => {
+      if (createdCtx && !createdCtx.win.isDestroyed()) {
+        sendSnapshot(createdCtx);
+      }
+    },
+  );
   const focusedWin = BrowserWindow.getFocusedWindow() ?? normalWindowCtx?.win ?? null;
 
   const ctx = createBrowserWindowContext({
@@ -2193,6 +2260,7 @@ function createPrivateWindow(): WindowContext {
     cascadeFrom: focusedWin,
   });
   createdWin = ctx.win;
+  createdCtx = ctx;
   syncApplicationMenu();
   return ctx;
 }

@@ -10,12 +10,14 @@ import {
 export interface PermissionController {
   store: PermissionPolicyStore;
   requestOriginPermission: (rawUrl: string, permission: string) => Promise<boolean>;
+  revokePermission: (rawOrigin: string, key?: string) => boolean;
 }
 
 export function installSessionPermissionHandlers(
   ses: Session,
   getWindow: () => BrowserWindow | null,
   store = new PermissionPolicyStore(),
+  onChange?: () => void,
 ): PermissionController {
   const inflightPrompts = new Map<string, Promise<boolean>>();
 
@@ -54,6 +56,7 @@ export function installSessionPermissionHandlers(
             : await dialog.showMessageBox(opts);
         const allowed = res.response === 1;
         store.setDecisionForKeys(origin, pendingKeys, allowed ? 'allow' : 'deny');
+        onChange?.();
         return allowed;
       } catch {
         return false;
@@ -160,5 +163,13 @@ export function installSessionPermissionHandlers(
     return promptForKeys(origin, permission, pendingKeys);
   };
 
-  return { store, requestOriginPermission };
+  const revokePermission = (rawOrigin: string, key?: string): boolean => {
+    const changed = key ? store.revokePermissionKey(rawOrigin, key) : store.clearOrigin(rawOrigin);
+    if (changed) {
+      onChange?.();
+    }
+    return changed;
+  };
+
+  return { store, requestOriginPermission, revokePermission };
 }

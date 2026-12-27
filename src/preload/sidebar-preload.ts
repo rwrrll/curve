@@ -123,6 +123,8 @@ const api: SidebarBridge = {
   openHistoryTab: (): Promise<void> => ipcRenderer.invoke(IPC.HISTORY_OPEN_TAB),
   newPrivateWindow: (): Promise<void> => ipcRenderer.invoke(IPC.NEW_PRIVATE_WINDOW),
   resetPrivateSession: (): Promise<void> => ipcRenderer.invoke(IPC.PRIVATE_NEW_SESSION),
+  revokeSitePermission: (origin: string, key?: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.REVOKE_SITE_PERMISSION, origin, key),
 };
 
 contextBridge.exposeInMainWorld('arcSidebar', api);

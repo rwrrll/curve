@@ -158,4 +158,24 @@ describe('PermissionPolicyStore', () => {
     // After window elapses, allowed again
     assert.equal(tryConsumePopupRateLimit(timestamps, 12_000, 10_000, 3), true);
   });
+
+  it('lists, tags active capture permissions, and revokes individual or all grants per origin', () => {
+    const store = new PermissionPolicyStore();
+    store.setDecision('https://meet.example', 'media', 'allow', ['video']);
+    store.setDecision('https://meet.example', 'notifications', 'deny');
+
+    const entries = store.listOriginPermissions('https://meet.example/room');
+    assert.deepEqual(entries, [
+      { key: 'media:video', label: 'Camera', decision: 'allow', sensitiveCapture: true },
+      { key: 'notifications', label: 'Notifications', decision: 'deny', sensitiveCapture: false },
+    ]);
+
+    assert.equal(store.revokePermissionKey('https://meet.example', 'media:video'), true);
+    assert.equal(store.check('https://meet.example', 'media', 'video'), false);
+    assert.equal(store.listOriginPermissions('https://meet.example').length, 1);
+
+    assert.equal(store.clearOrigin('https://meet.example'), true);
+    assert.equal(store.listOriginPermissions('https://meet.example').length, 0);
+    assert.deepEqual(store.getAllPermissionsByOrigin(), {});
+  });
 });

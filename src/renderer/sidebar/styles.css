@@ -297,11 +297,55 @@ body.platform-darwin.mac-inline-nav #top-nav {
 }
 
 .url-pill-icon {
+  position: relative;
   display: inline-flex;
   align-items: center;
   justify-content: center;
   flex-shrink: 0;
+  width: 20px;
+  height: 20px;
+  margin-left: -3px;
+  border-radius: 5px;
   color: var(--text-muted);
+  transition: background-color 120ms ease, color 120ms ease;
+}
+
+.url-pill-icon.is-interactive:hover {
+  background: rgba(255, 255, 255, 0.08);
+}
+
+#url-pill.has-site-permissions .url-pill-icon::after,
+#url-pill.has-active-capture .url-pill-icon::after {
+  content: '';
+  position: absolute;
+  top: 2px;
+  right: 1px;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  border: 1.5px solid var(--space-surface);
+}
+
+#url-pill.has-site-permissions .url-pill-icon::after {
+  background: var(--space-accent);
+}
+
+#url-pill.has-active-capture .url-pill-icon::after {
+  background: #ef4444;
+  box-shadow: 0 0 0 2px rgba(239, 68, 68, 0.28);
+  animation: curve-capture-pulse 1.8s ease-in-out infinite;
+}
+
+@keyframes curve-capture-pulse {
+  0%,
+  100% {
+    opacity: 1;
+    transform: scale(1);
+  }
+  50% {
+    opacity: 0.72;
+    transform: scale(0.88);
+  }
 }
 
 #url-pill-text {

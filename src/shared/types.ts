@@ -5,6 +5,7 @@ import type {
   HistorySearchResult,
   HistorySuggestion,
 } from './history';
+import type { SitePermissionEntry } from './permissions';
 
 export interface SpaceTheme {
   /** Primary accent/mid-tone hex color, e.g. "#6cb9d9" */
@@ -120,6 +121,7 @@ export interface AppSnapshot {
   platform: NodeJS.Platform;
   systemTheme?: SystemTheme;
   privateSession?: PrivateSessionInfo;
+  sitePermissions?: Record<string, SitePermissionEntry[]>;
   toast?: { id: number; message: string };
 }
 
@@ -265,6 +267,9 @@ export const IPC = {
   NEW_PRIVATE_WINDOW: 'arc:new-private-window',
   PRIVATE_NEW_SESSION: 'arc:private-new-session',
 
+  // Site Permissions <-> Main
+  REVOKE_SITE_PERMISSION: 'arc:revoke-site-permission',
+
   // Tab Preload -> Main
   TAB_SWIPE_NAV: 'arc:tab-swipe-nav',
 } as const;
@@ -390,6 +395,7 @@ export interface SidebarBridge {
   openHistoryTab(): Promise<void>;
   newPrivateWindow(): Promise<void>;
   resetPrivateSession(): Promise<void>;
+  revokeSitePermission(origin: string, key?: string): Promise<void>;
 }
 
 export interface DownloadsBridge {
