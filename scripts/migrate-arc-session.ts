@@ -123,9 +123,15 @@ function migrateCookies(arcProfileDir: string, destDir: string, key: Buffer): {
     initDb.close();
   }
 
-  // Copy Arc Cookies to a temp file so we never touch Arc's directory
-  const tmpFile = path.join(os.tmpdir(), `arc-cookies-${process.pid}-${Date.now()}.sqlite`);
-  fs.copyFileSync(srcCookiesPath, tmpFile);
+  // Copy Arc Cookies into a private temporary directory so we never touch Arc's directory
+  // or write to a predictable path in shared /tmp (preventing symlink overwrite attacks)
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-arc-cookies-'));
+  try {
+    fs.chmodSync(tmpDir, 0o700);
+  } catch {
+    // Ignore on filesystems without POSIX permissions
+  }
+  const tmpFile = path.join(tmpDir, 'Cookies.sqlite');
 
   let total = 0;
   let decrypted = 0;
@@ -133,10 +139,13 @@ function migrateCookies(arcProfileDir: string, destDir: string, key: Buffer): {
   let failed = 0;
   let inserted = 0;
 
-  const srcDb = new DatabaseSync(tmpFile, { readOnly: true, readBigInts: true });
-  const destDb = new DatabaseSync(destCookiesPath);
+  let srcDb: DatabaseSync | null = null;
+  let destDb: DatabaseSync | null = null;
 
   try {
+    fs.copyFileSync(srcCookiesPath, tmpFile);
+    srcDb = new DatabaseSync(tmpFile, { readOnly: true, readBigInts: true });
+    destDb = new DatabaseSync(destCookiesPath);
     const rows = srcDb
       .prepare(
         `SELECT creation_utc, host_key, top_frame_site_key, name, value, encrypted_value,
@@ -216,9 +225,9 @@ function migrateCookies(arcProfileDir: string, destDir: string, key: Buffer): {
       throw err;
     }
   } finally {
-    srcDb.close();
-    destDb.close();
-    fs.rmSync(tmpFile, { force: true });
+    srcDb?.close();
+    destDb?.close();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
     for (const suffix of ['-journal', '-wal', '-shm']) {
       fs.rmSync(destCookiesPath + suffix, { force: true });
     }

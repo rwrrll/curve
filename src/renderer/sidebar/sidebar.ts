@@ -12,6 +12,7 @@ import type {
   TabRuntimeState,
   WorkspaceState,
 } from '../../shared/types';
+import { isSafeInlineFaviconDataUri } from '../../shared/private-session';
 import {
   getConnectionSecurityState,
   getDisplayHost,
@@ -308,11 +309,7 @@ function setUrlSecurityIndicator(security: ConnectionSecurityState): void {
 
 function isSafeFaviconUrl(url: string | undefined): url is string {
   if (!url) return false;
-  return (
-    url.startsWith('https://') ||
-    url.startsWith('http://') ||
-    url.startsWith('data:image/')
-  );
+  return isSafeInlineFaviconDataUri(url);
 }
 
 function getActiveSpace(workspace: WorkspaceState): Space | undefined {

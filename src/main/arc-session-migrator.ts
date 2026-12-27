@@ -230,11 +230,13 @@ export function decryptArcCookies(arcProfileDir: string = DEFAULT_ARC_PROFILE_DI
   const password = getArcKeychainPassword();
   const key = deriveChromeMacKey(password);
 
-  const tmpFile = path.join(
-    os.tmpdir(),
-    `arc-cookies-${process.pid}-${Date.now()}-${crypto.randomBytes(4).toString('hex')}.sqlite`
-  );
-  fs.copyFileSync(srcCookiesPath, tmpFile);
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-arc-cookies-'));
+  try {
+    fs.chmodSync(tmpDir, 0o700);
+  } catch {
+    // Ignore on filesystems without POSIX permissions
+  }
+  const tmpFile = path.join(tmpDir, 'Cookies.sqlite');
 
   const cookies: DecryptedArcCookie[] = [];
   let total = 0;
@@ -242,6 +244,7 @@ export function decryptArcCookies(arcProfileDir: string = DEFAULT_ARC_PROFILE_DI
 
   let srcDb: DatabaseSync | null = null;
   try {
+    fs.copyFileSync(srcCookiesPath, tmpFile);
     srcDb = new DatabaseSync(tmpFile, { readOnly: true, readBigInts: true });
     const rows = srcDb
       .prepare(
@@ -279,7 +282,7 @@ export function decryptArcCookies(arcProfileDir: string = DEFAULT_ARC_PROFILE_DI
     }
   } finally {
     srcDb?.close();
-    fs.rmSync(tmpFile, { force: true });
+    fs.rmSync(tmpDir, { recursive: true, force: true });
   }
 
   return { cookies, total, failed };

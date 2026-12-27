@@ -3,6 +3,7 @@ import {
   formatRelativeVisitTime,
   type HistorySuggestion,
 } from '../../shared/history';
+import { isSafeInlineFaviconDataUri } from '../../shared/private-session';
 import type {
   CommandBarAction,
   CommandBarBridge,
@@ -308,7 +309,7 @@ function createRowIcon(entry: CommandBarEntry): HTMLSpanElement {
   if (entry.kind === 'history') {
     const { suggestion, url } = entry;
     const favicon = suggestion.favicon?.trim();
-    if (favicon) {
+    if (favicon && isSafeInlineFaviconDataUri(favicon)) {
       const img = document.createElement('img');
       img.className = 'row-favicon';
       img.alt = '';
@@ -349,10 +350,10 @@ function createRowIcon(entry: CommandBarEntry): HTMLSpanElement {
     return iconWrap;
   }
 
-  // Tab entry: favicon with monogram fallback
+  // Tab entry: cached inline data: favicon with monogram fallback
   const { suggestion, url } = entry;
   const favicon = suggestion.favicon?.trim();
-  if (favicon) {
+  if (favicon && isSafeInlineFaviconDataUri(favicon)) {
     const img = document.createElement('img');
     img.className = 'row-favicon';
     img.alt = '';

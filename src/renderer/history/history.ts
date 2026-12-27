@@ -9,6 +9,7 @@ import {
   type HistoryDatePreset,
   type HistoryEntry,
 } from '../../shared/history';
+import { isSafeInlineFaviconDataUri } from '../../shared/private-session';
 import type { HistoryBridge, HistoryOpenPayload } from '../../shared/types';
 import {
   getDisplayHost,
@@ -147,7 +148,7 @@ function createRowIcon(entry: HistoryEntry): HTMLSpanElement {
   const wrap = document.createElement('span');
   wrap.className = 'hist-row-icon';
   const favicon = entry.favicon?.trim();
-  if (favicon) {
+  if (favicon && isSafeInlineFaviconDataUri(favicon)) {
     const img = document.createElement('img');
     img.className = 'hist-favicon';
     img.alt = '';

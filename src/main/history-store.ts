@@ -12,6 +12,13 @@ import {
   type HistorySearchResult,
   type HistorySuggestion,
 } from '../shared/history';
+import { isSafeInlineFaviconDataUri } from '../shared/private-session';
+
+function sanitizeStoredFavicon(raw: string | null | undefined): string | null {
+  if (!raw) return null;
+  const trimmed = raw.trim();
+  return isSafeInlineFaviconDataUri(trimmed) ? trimmed : null;
+}
 
 const DEFAULT_MAX_ENTRIES = 50_000;
 const DEFAULT_COALESCE_WINDOW_MS = 60_000;
@@ -107,7 +114,7 @@ export class HistoryStore {
 
     const visitedAt = Math.floor(input.visitedAt ?? Date.now());
     const cleanTitle = (input.title ?? '').trim();
-    const cleanFavicon = input.favicon?.trim() || null;
+    const cleanFavicon = sanitizeStoredFavicon(input.favicon);
 
     if (this.coalesceWindowMs > 0) {
       const recent = this.db
@@ -162,7 +169,8 @@ export class HistoryStore {
   ): boolean {
     if (this.closed || !Number.isInteger(visitId) || visitId <= 0) return false;
     const cleanTitle = patch.title !== undefined ? patch.title.trim() : undefined;
-    const cleanFavicon = patch.favicon !== undefined ? patch.favicon.trim() : undefined;
+    const cleanFavicon =
+      patch.favicon !== undefined ? sanitizeStoredFavicon(patch.favicon) ?? undefined : undefined;
     if (!cleanTitle && !cleanFavicon) return false;
 
     const existing = this.db
@@ -237,13 +245,16 @@ export class HistoryStore {
       )
       .all(...args, limit, offset) as unknown as RawVisitRow[];
 
-    const entries: HistoryEntry[] = rows.map((row) => ({
-      id: Number(row.id),
-      url: row.url,
-      title: row.title ?? '',
-      ...(row.favicon ? { favicon: row.favicon } : {}),
-      visitedAt: Number(row.visited_at),
-    }));
+    const entries: HistoryEntry[] = rows.map((row) => {
+      const safeFavicon = sanitizeStoredFavicon(row.favicon);
+      return {
+        id: Number(row.id),
+        url: row.url,
+        title: row.title ?? '',
+        ...(safeFavicon ? { favicon: safeFavicon } : {}),
+        visitedAt: Number(row.visited_at),
+      };
+    });
 
     return {
       entries,
@@ -291,10 +302,11 @@ export class HistoryStore {
         now,
       );
       if (score <= 0) continue;
+      const safeFavicon = sanitizeStoredFavicon(row.favicon);
       scored.push({
         url: row.url,
         title,
-        ...(row.favicon ? { favicon: row.favicon } : {}),
+        ...(safeFavicon ? { favicon: safeFavicon } : {}),
         lastVisitedAt,
         visitCount,
         score,

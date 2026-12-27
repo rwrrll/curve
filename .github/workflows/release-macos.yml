@@ -37,6 +37,24 @@ jobs:
           npm run typecheck
           npm test
 
+      - name: Validate release tag
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          VERSION="$(node -p "require('./package.json').version")"
+          TAG="${REQUESTED_TAG:-}"
+          if [[ -n "$TAG" ]]; then
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "error: invalid release tag '${TAG}'; expected vX.Y.Z" >&2
+              exit 1
+            fi
+            if [[ "$TAG" != "v${VERSION}" ]]; then
+              echo "error: release tag '${TAG}' does not match package.json version 'v${VERSION}'" >&2
+              exit 1
+            fi
+          fi
+
       - name: Import signing certificate & notarization key
         env:
           APPLE_CERT_P12_BASE64: ${{ secrets.APPLE_CERT_P12_BASE64 }}
@@ -85,13 +103,18 @@ jobs:
       - name: Upload macOS release artifacts to GitHub Release
         env:
           GH_TOKEN: ${{ github.token }}
+          REQUESTED_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
           set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
-          TAG="${{ github.event_name == 'push' && github.ref_name || inputs.tag }}"
+          TAG="${REQUESTED_TAG:-}"
           if [[ -z "$TAG" ]]; then
             echo "No release tag specified; skipping GitHub Release upload."
             exit 0
+          fi
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]] || [[ "$TAG" != "v${VERSION}" ]]; then
+            echo "error: release tag '${TAG}' failed validation against package.json 'v${VERSION}'" >&2
+            exit 1
           fi
           if ! gh release view "$TAG" >/dev/null 2>&1; then
             gh release create "$TAG" --title "Curve ${VERSION}" --generate-notes

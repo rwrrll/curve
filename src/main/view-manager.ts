@@ -148,7 +148,6 @@ export class ViewManager {
   private readonly idleSleepMs: number;
   private readonly tabPreloadPath?: string;
   private readonly historyPage?: HistoryPageConfig;
-  private readonly isolateFavicons: boolean;
   private tabSession: Session;
   private sessionGeneration = 0;
   private idleSweepTimer: ReturnType<typeof setInterval> | null = null;
@@ -162,7 +161,6 @@ export class ViewManager {
       tabPreloadPath?: string;
       historyPage?: HistoryPageConfig;
       tabSession?: Session;
-      isolateFavicons?: boolean;
     }
   ) {
     this.win = win;
@@ -171,7 +169,6 @@ export class ViewManager {
     this.idleSleepMs = options?.idleSleepMs ?? DEFAULT_IDLE_SLEEP_MS;
     this.tabPreloadPath = options?.tabPreloadPath;
     this.historyPage = options?.historyPage;
-    this.isolateFavicons = Boolean(options?.isolateFavicons);
     this.tabSession = options?.tabSession ?? session.defaultSession;
     if (this.idleSleepMs > 0) {
       this.idleSweepTimer = setInterval(() => {
@@ -580,9 +577,7 @@ export class ViewManager {
       currentUrl: tab.url,
       currentTitle: tab.title,
       favicon:
-        this.isolateFavicons && tab.favicon && !isSafeInlineFaviconDataUri(tab.favicon)
-          ? undefined
-          : tab.favicon,
+        tab.favicon && isSafeInlineFaviconDataUri(tab.favicon) ? tab.favicon : undefined,
       canGoBack: false,
       canGoForward: false,
       audible: false,
@@ -740,20 +735,9 @@ export class ViewManager {
       const favicon = favicons[0];
       if (!favicon) return;
 
-      if (!this.isolateFavicons) {
-        if (patchRuntime({ favicon })) {
-          this.callbacks.onTabMetadataUpdate(tabId, { favicon });
-          const committedUrl = wc.isDestroyed() ? '' : wc.getURL();
-          if (committedUrl) {
-            this.callbacks.onHistoryMetadata?.(tabId, { url: committedUrl, favicon });
-          }
-          this.callbacks.onRuntimeChange();
-        }
-        return;
-      }
-
-      // In isolated/private mode, fetch the favicon strictly through this tab's own ephemeral Session
-      // and inline it as a data: URI so UI renderers never make network requests or touch defaultSession.
+      // Always fetch favicons once via this tab's own Session with strict size/time bounds
+      // and cache as inline data: URIs so browser chrome never makes remote requests or
+      // triggers repeated tracking GETs on startup/re-renders.
       const seq = (this.faviconFetchSeq.get(tabId) ?? 0) + 1;
       this.faviconFetchSeq.set(tabId, seq);
       const generation = this.sessionGeneration;
@@ -771,6 +755,10 @@ export class ViewManager {
         }
         if (patchRuntime({ favicon: dataUri })) {
           this.callbacks.onTabMetadataUpdate(tabId, { favicon: dataUri });
+          const committedUrl = wc.isDestroyed() ? '' : wc.getURL();
+          if (committedUrl) {
+            this.callbacks.onHistoryMetadata?.(tabId, { url: committedUrl, favicon: dataUri });
+          }
           this.callbacks.onRuntimeChange();
         }
       });

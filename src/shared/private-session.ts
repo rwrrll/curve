@@ -1,4 +1,3 @@
-import crypto from 'node:crypto';
 import type { Space, WorkspaceState } from './types';
 import { DEFAULT_SEARCH_ENGINE } from './url-utils';
 
@@ -13,11 +12,11 @@ const DEFAULT_SIDEBAR_WIDTH = 244;
  * concurrent private windows are isolated from normal browsing AND from each other.
  */
 export function createPrivatePartitionName(): string {
-  return `ephemeral-${crypto.randomUUID()}`;
+  return `ephemeral-${globalThis.crypto.randomUUID()}`;
 }
 
 export function createPrivateUiPartitionName(): string {
-  return `ephemeral-ui-${crypto.randomUUID()}`;
+  return `ephemeral-ui-${globalThis.crypto.randomUUID()}`;
 }
 
 export function isEphemeralPartition(partition: string): boolean {

@@ -127,12 +127,20 @@ describe('HistoryStore (SQLite)', () => {
       });
       assert.ok(id1 !== null && id1 > 0);
 
-      // Update title and favicon shortly after navigation
+      // Rejects remote http(s) favicon URLs while accepting inline data: URIs
+      const inlineFavicon = 'data:image/png;base64,iVBORw0KGgo=';
+      assert.equal(
+        store.updateVisitMetadata(id1, {
+          url: 'https://example.com/docs',
+          favicon: 'https://tracker.example.com/favicon.ico',
+        }),
+        false,
+      );
       assert.equal(
         store.updateVisitMetadata(id1, {
           url: 'https://example.com/docs',
           title: 'Example Docs',
-          favicon: 'https://example.com/favicon.ico',
+          favicon: inlineFavicon,
         }),
         true,
       );
@@ -158,7 +166,7 @@ describe('HistoryStore (SQLite)', () => {
       assert.equal(res.entries[0]?.id, id2);
       assert.equal(res.entries[1]?.id, id1);
       assert.equal(res.entries[1]?.title, 'Example Docs');
-      assert.equal(res.entries[1]?.favicon, 'https://example.com/favicon.ico');
+      assert.equal(res.entries[1]?.favicon, inlineFavicon);
     });
   });
 

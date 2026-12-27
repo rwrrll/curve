@@ -5,6 +5,7 @@ import {
   writeWorkspaceAtomic,
   writeWorkspaceAtomicAsync,
 } from '../shared/arc-importer';
+import { isSafeInlineFaviconDataUri } from '../shared/private-session';
 import type { ArcMigrationSummary, SidebarItem, Space, WorkspaceState } from '../shared/types';
 import { DEFAULT_SEARCH_ENGINE } from '../shared/url-utils';
 import { createDefaultWorkspace } from '../shared/workspace-ops';
@@ -86,11 +87,22 @@ function normalizeWorkspaceState(raw: unknown): WorkspaceState | null {
 
   const activeTabId = typeof candidate.activeTabId === 'string' ? candidate.activeTabId : null;
 
+  const rawItems = candidate.items as Record<string, SidebarItem>;
+  const items: Record<string, SidebarItem> = {};
+  for (const [id, item] of Object.entries(rawItems)) {
+    if (item && item.type === 'tab' && item.favicon !== undefined && !isSafeInlineFaviconDataUri(item.favicon)) {
+      const { favicon: _strippedRemoteFavicon, ...rest } = item;
+      items[id] = rest;
+    } else {
+      items[id] = item;
+    }
+  }
+
   const state: WorkspaceState = {
     version: 1,
     favoriteIds,
     spaces,
-    items: candidate.items as Record<string, SidebarItem>,
+    items,
     activeSpaceId,
     activeTabId,
     sidebar: {

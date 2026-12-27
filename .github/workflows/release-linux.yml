@@ -73,11 +73,28 @@ jobs:
 
       - name: Generate curve-bin PKGBUILD with release checksums
         id: pkgbuild
+        env:
+          REQUESTED_TAG: ${{ github.event_name == 'push' && github.ref_name || inputs.tag }}
         run: |
+          set -euo pipefail
           VERSION="$(node -p "require('./package.json').version")"
-          TAG="${{ github.event_name == 'push' && github.ref_name || inputs.tag }}"
+          TAG="${REQUESTED_TAG:-}"
+          if [[ -n "$TAG" ]]; then
+            if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "error: invalid release tag '${TAG}'; expected vX.Y.Z" >&2
+              exit 1
+            fi
+            if [[ "$TAG" != "v${VERSION}" ]]; then
+              echo "error: release tag '${TAG}' does not match package.json version 'v${VERSION}'" >&2
+              exit 1
+            fi
+          fi
           SHA_X64="$(awk '{print $1}' "artifacts/Curve-${VERSION}-linux-x64.tar.gz.sha256")"
           SHA_ARM64="$(awk '{print $1}' "artifacts/Curve-${VERSION}-linux-arm64.tar.gz.sha256")"
+          if [[ ! "$SHA_X64" =~ ^[0-9a-fA-F]{64}$ ]] || [[ ! "$SHA_ARM64" =~ ^[0-9a-fA-F]{64}$ ]]; then
+            echo "error: invalid SHA-256 checksum format in release artifacts" >&2
+            exit 1
+          fi
 
           sed \
             -e "s/^pkgver=.*/pkgver=${VERSION}/" \

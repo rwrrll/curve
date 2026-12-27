@@ -1940,7 +1940,6 @@ function createBrowserWindowContext(options: {
     {
       tabPreloadPath: path.join(__dirname, '../preload/tab-preload.js'),
       tabSession,
-      isolateFavicons: isPrivate,
       ...(!isPrivate
         ? {
             historyPage: {
