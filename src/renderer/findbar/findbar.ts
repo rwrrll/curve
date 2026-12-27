@@ -1,4 +1,5 @@
 import type { FindBarBridge, FindResultPayload } from '../../shared/types';
+import { installTooltips } from '../shared/tooltips';
 
 declare global {
   interface Window {
@@ -91,3 +92,5 @@ nextBtn.addEventListener('click', () => {
 closeBtn.addEventListener('click', () => {
   void window.arcFindBar.close();
 });
+
+installTooltips();

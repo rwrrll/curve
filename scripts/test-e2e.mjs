@@ -187,7 +187,21 @@ async function main() {
   try {
     const sidebar = await waitForTarget((t) => t.url.includes('sidebar/index.html'), 'sidebar');
     const tabTarget = await waitForTarget((t) => t.url === tabPageUrl, 'active tab');
-    console.log('✓ 1. Curve booted with sidebar and active WebContentsView');
+    await sleep(200);
+    const httpWarningVisible = await evalInTarget(
+      sidebar,
+      `({
+        insecureClass: document.getElementById('url-pill')?.classList.contains('is-insecure') || false,
+        hasTooltip: (document.getElementById('url-pill')?.dataset.tooltip || '').includes('Not secure'),
+        hasNoNativeTitle: !document.getElementById('url-pill')?.hasAttribute('title'),
+      })`,
+    );
+    assert.deepEqual(httpWarningVisible, {
+      insecureClass: true,
+      hasTooltip: true,
+      hasNoNativeTitle: true,
+    });
+    console.log('✓ 1. Curve booted with sidebar, active WebContentsView, and persistent HTTP insecure warning');
 
     // 2. Find Bar (Cmd+F) opens, matches 4 occurrences of "alpha", and closes on Esc
     for (let i = 0; i < 20; i += 1) {
@@ -481,7 +495,7 @@ async function main() {
     // Verify private visit was NOT recorded in normal window's curve://history (only normalSeedUrl should be there)
     const historyUrlsAfterPrivate = await evalInTarget(
       historyTarget,
-      `Array.from(document.querySelectorAll('.hist-row-main')).map((el) => el.getAttribute('title') || '')`,
+      `Array.from(document.querySelectorAll('.hist-row-main')).map((el) => el.dataset.url || el.dataset.tooltip || '')`,
     );
     assert.equal(
       historyUrlsAfterPrivate.some((u) => u.includes('/cookie-check')),

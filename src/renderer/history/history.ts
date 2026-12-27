@@ -1,3 +1,4 @@
+import { installTooltips, setTooltip } from '../shared/tooltips';
 import {
   formatHistoryClockTime,
   formatHistoryDayLabel,
@@ -255,7 +256,8 @@ function renderList(): void {
     const mainBtn = document.createElement('button');
     mainBtn.type = 'button';
     mainBtn.className = 'hist-row-main';
-    mainBtn.title = entry.url;
+    mainBtn.dataset.url = entry.url;
+    setTooltip(mainBtn, entry.url);
     mainBtn.addEventListener('click', (ev) => {
       const background = ev.metaKey || ev.ctrlKey;
       void window.arcHistory.openUrl(entry.url, { background });
@@ -304,7 +306,7 @@ function renderList(): void {
     copyBtn.type = 'button';
     copyBtn.className = 'hist-row-action-btn';
     copyBtn.textContent = 'Copy';
-    copyBtn.title = 'Copy URL';
+    setTooltip(copyBtn, 'Copy URL');
     copyBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       void window.arcHistory.copyUrl(entry.url);
@@ -314,7 +316,7 @@ function renderList(): void {
     delBtn.type = 'button';
     delBtn.className = 'hist-row-action-btn danger';
     delBtn.textContent = 'Delete';
-    delBtn.title = 'Delete entry';
+    setTooltip(delBtn, 'Delete entry');
     delBtn.addEventListener('click', (ev) => {
       ev.stopPropagation();
       void deleteEntryIds([entry.id]);
@@ -325,7 +327,7 @@ function renderList(): void {
     const timeEl = document.createElement('span');
     timeEl.className = 'hist-row-time';
     timeEl.textContent = formatHistoryClockTime(entry.visitedAt);
-    timeEl.title = new Date(entry.visitedAt).toLocaleString();
+    setTooltip(timeEl, new Date(entry.visitedAt).toLocaleString());
 
     rightWrap.append(actions, timeEl);
 
@@ -571,6 +573,8 @@ window.addEventListener('keydown', (ev) => {
     searchInput.select();
   }
 });
+
+installTooltips();
 
 if (window.arcHistory) {
   window.arcHistory.onOpen((payload) => {

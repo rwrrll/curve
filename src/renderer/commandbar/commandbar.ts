@@ -1,3 +1,4 @@
+import { installTooltips, setTooltip } from '../shared/tooltips';
 import {
   formatRelativeVisitTime,
   type HistorySuggestion,
@@ -372,7 +373,7 @@ function createRowIcon(entry: CommandBarEntry): HTMLSpanElement {
   if (suggestion.loaded) {
     const liveDot = document.createElement('span');
     liveDot.className = 'row-live-dot';
-    liveDot.title = 'Loaded tab';
+    setTooltip(liveDot, 'Loaded tab');
     iconWrap.appendChild(liveDot);
   }
 
@@ -802,7 +803,8 @@ window.addEventListener('keydown', (e) => {
   }
 });
 
-// Initialize default icon and subscribe to main-process open events
+// Initialize default icon, CSS tooltips, and subscribe to main-process open events
+installTooltips();
 setLeadingInputIcon('search');
 
 if (window.arcCommandBar) {

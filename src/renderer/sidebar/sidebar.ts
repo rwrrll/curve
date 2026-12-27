@@ -1,3 +1,4 @@
+import { installTooltips, setTooltip } from '../shared/tooltips';
 import { formatBytes, type DownloadRecord } from '../../shared/downloads';
 import type {
   AppSnapshot,
@@ -12,11 +13,13 @@ import type {
   WorkspaceState,
 } from '../../shared/types';
 import {
+  getConnectionSecurityState,
   getDisplayHost,
   getMonogram,
   getMonogramColor,
   resolveNavigationInput,
   splitDisplayUrlParts,
+  type ConnectionSecurityState,
 } from '../../shared/url-utils';
 import {
   DEFAULT_SPACE_ACCENTS,
@@ -73,6 +76,7 @@ const els = {
   btnReload: getEl<HTMLButtonElement>('btn-reload'),
   btnDevtools: getEl<HTMLButtonElement>('btn-devtools'),
   urlPill: getEl<HTMLDivElement>('url-pill'),
+  urlPillIcon: getEl<HTMLSpanElement>('url-pill-icon'),
   urlPillText: getEl<HTMLSpanElement>('url-pill-text'),
   btnCopyUrl: getEl<HTMLButtonElement>('btn-copy-url'),
   favoritesSection: getEl<HTMLElement>('favorites-section'),
@@ -194,7 +198,113 @@ const ICON_SPECS = {
       },
     ],
   },
+  search: {
+    size: 13,
+    paths: [
+      {
+        tag: 'circle' as const,
+        attrs: { cx: '7.25', cy: '7.25', r: '4.75', stroke: 'currentColor', 'stroke-width': '1.45' },
+      },
+      {
+        tag: 'path' as const,
+        attrs: {
+          d: 'M10.9 10.9L13.75 13.75',
+          stroke: 'currentColor',
+          'stroke-width': '1.5',
+          'stroke-linecap': 'round',
+        },
+      },
+    ],
+  },
+  lock: {
+    size: 13,
+    paths: [
+      {
+        tag: 'rect' as const,
+        attrs: {
+          x: '3.25',
+          y: '7',
+          width: '9.5',
+          height: '6.5',
+          rx: '1.7',
+          stroke: 'currentColor',
+          'stroke-width': '1.4',
+        },
+      },
+      {
+        tag: 'path' as const,
+        attrs: {
+          d: 'M5.25 7V5.25a2.75 2.75 0 0 1 5.5 0V7',
+          stroke: 'currentColor',
+          'stroke-width': '1.4',
+          'stroke-linecap': 'round',
+        },
+      },
+    ],
+  },
+  warning: {
+    size: 13,
+    paths: [
+      {
+        tag: 'path' as const,
+        attrs: {
+          d: 'M8 2.4L14 13.1H2L8 2.4Z',
+          stroke: 'currentColor',
+          'stroke-width': '1.4',
+          'stroke-linejoin': 'round',
+        },
+      },
+      {
+        tag: 'path' as const,
+        attrs: {
+          d: 'M8 6.1V9.3',
+          stroke: 'currentColor',
+          'stroke-width': '1.45',
+          'stroke-linecap': 'round',
+        },
+      },
+      {
+        tag: 'circle' as const,
+        attrs: { cx: '8', cy: '11.2', r: '0.75', fill: 'currentColor' },
+      },
+    ],
+  },
 };
+
+let lastUrlSecurityState: ConnectionSecurityState | null = null;
+
+function setUrlSecurityIndicator(security: ConnectionSecurityState): void {
+  if (lastUrlSecurityState === security) return;
+  lastUrlSecurityState = security;
+
+  els.urlPill.classList.toggle('is-insecure', security === 'insecure');
+  els.urlPill.classList.toggle('is-secure', security === 'secure');
+
+  const spec =
+    security === 'insecure'
+      ? ICON_SPECS.warning
+      : security === 'secure'
+        ? ICON_SPECS.lock
+        : ICON_SPECS.search;
+  els.urlPillIcon.replaceChildren(createSvgIcon(spec.size, spec.paths));
+  setTooltip(
+    els.urlPillIcon,
+    security === 'insecure'
+      ? 'Not secure · Unencrypted HTTP connection'
+      : security === 'secure'
+        ? 'Connection is secure (HTTPS)'
+        : '',
+    security === 'insecure' ? 'warning' : 'default',
+  );
+  els.urlPill.setAttribute(
+    'aria-label',
+    security === 'insecure'
+      ? 'Address bar — Not secure (HTTP)'
+      : security === 'secure'
+        ? 'Address bar — Secure (HTTPS)'
+        : 'Address bar',
+  );
+}
 
 function isSafeFaviconUrl(url: string | undefined): url is string {
   if (!url) return false;
@@ -332,12 +442,12 @@ function updateTooltips(snapshot: AppSnapshot): void {
   const darwin = snapshot.platform === 'darwin';
   const mod = darwin ? '⌘' : 'Ctrl+';
   const alt = darwin ? '⌥' : 'Shift+';
-  els.btnCollapse.title = `Toggle Sidebar (${mod}S)`;
-  els.expandBtn.title = `Expand Sidebar (${mod}S)`;
-  els.btnBack.title = `Back (${mod}[)`;
-  els.btnForward.title = `Forward (${mod}])`;
-  els.btnReload.title = `Reload (${mod}R)`;
-  els.btnDevtools.title = `Developer Tools (${mod}${alt}I)`;
+  setTooltip(els.btnCollapse, `Toggle Sidebar (${mod}S)`);
+  setTooltip(els.expandBtn, `Expand Sidebar (${mod}S)`);
+  setTooltip(els.btnBack, `Back (${mod}[)`);
+  setTooltip(els.btnForward, `Forward (${mod}])`);
+  setTooltip(els.btnReload, `Reload (${mod}R)`);
+  setTooltip(els.btnDevtools, `Developer Tools (${mod}${alt}I)`);
 }
 
 function renderTopNavAndUrl(snapshot: AppSnapshot): void {
@@ -353,6 +463,9 @@ function renderTopNavAndUrl(snapshot: AppSnapshot): void {
 
   if (activeTab) {
     const effectiveUrl = getEffectiveTabUrl(activeTab, activeRuntime);
+    const security = getConnectionSecurityState(effectiveUrl);
+    setUrlSecurityIndicator(security);
+
     const urlParts = splitDisplayUrlParts(effectiveUrl);
     if (urlParts) {
       els.urlPillText.textContent = '';
@@ -371,12 +484,21 @@ function renderTopNavAndUrl(snapshot: AppSnapshot): void {
       els.urlPillText.textContent = displayHost || effectiveUrl || getTabDisplayTitle(activeTab);
     }
     els.urlPillText.classList.remove('placeholder');
-    els.urlPill.title = effectiveUrl || getTabDisplayTitle(activeTab);
+    setTooltip(
+      els.urlPill,
+      security === 'insecure'
+        ? `Not secure · Unencrypted HTTP\n${effectiveUrl || getTabDisplayTitle(activeTab)}`
+        : security === 'secure'
+          ? `Secure (HTTPS)\n${effectiveUrl || getTabDisplayTitle(activeTab)}`
+          : effectiveUrl || getTabDisplayTitle(activeTab),
+      security === 'insecure' ? 'warning' : 'default',
+    );
     els.btnCopyUrl.hidden = !effectiveUrl;
   } else {
+    setUrlSecurityIndicator('neutral');
     els.urlPillText.textContent = 'Search or enter URL...';
     els.urlPillText.classList.add('placeholder');
-    els.urlPill.title = 'Search or enter URL';
+    setTooltip(els.urlPill, 'Search or enter URL');
     els.btnCopyUrl.hidden = true;
   }
 }
@@ -507,7 +629,7 @@ function renderFavorites(snapshot: AppSnapshot, activeSpace: Space): void {
 
     const title = getTabDisplayTitle(tab);
     const host = getDisplayHost(getEffectiveTabUrl(tab, rt));
-    tile.title = host && host !== title ? `${title} — ${host}` : title;
+    setTooltip(tile, host && host !== title ? `${title}\n${host}` : title);
     tile.setAttribute('aria-label', title);
 
     const favIconKey = rt?.favicon ?? tab.favicon ?? '';
@@ -622,7 +744,7 @@ function createTabRow(
 
   const title = getTabDisplayTitle(tab);
   const host = getDisplayHost(getEffectiveTabUrl(tab, rt));
-  row.title = host && host !== title ? `${title}\n${host}` : title;
+  setTooltip(row, host && host !== title ? `${title}\n${host}` : title);
 
   const iconSlot = document.createElement('span');
   iconSlot.className = 'favicon-slot';
@@ -651,7 +773,7 @@ function createTabRow(
     const closeBtn = document.createElement('button');
     closeBtn.type = 'button';
     closeBtn.className = 'tab-close-btn';
-    closeBtn.title = section === 'pinned' ? 'Unload Tab' : 'Close Tab';
+    setTooltip(closeBtn, section === 'pinned' ? 'Unload Tab' : 'Close Tab');
     closeBtn.setAttribute('aria-label', section === 'pinned' ? 'Unload Tab' : 'Close Tab');
     closeBtn.appendChild(createSvgIcon(ICON_SPECS.close.size, ICON_SPECS.close.paths));
     closeBtn.addEventListener('click', (ev) => {
@@ -901,7 +1023,7 @@ function renderSpaceHeaderAndSwitcher(snapshot: AppSnapshot, activeSpace: Space)
     }
     btn.style.setProperty('--pill-accent', space.theme.accent);
     const shortcutHint = idx < 9 ? ` (⌃${idx + 1})` : '';
-    btn.title = `${space.title}${shortcutHint}`;
+    setTooltip(btn, `${space.title}${shortcutHint}`);
     btn.setAttribute('aria-label', space.title);
 
     const glyph = document.createElement('span');
@@ -943,20 +1065,20 @@ function populateTabIndicators(
   if (rt?.loading) {
     const spinner = document.createElement('span');
     spinner.className = 'tab-spinner';
-    spinner.title = 'Loading';
+    setTooltip(spinner, 'Loading');
     indicators.appendChild(spinner);
   }
   if (rt?.audible) {
     const audio = document.createElement('span');
     audio.className = 'tab-audible-icon';
-    audio.title = 'Playing audio';
+    setTooltip(audio, 'Playing audio');
     audio.appendChild(createSvgIcon(ICON_SPECS.audible.size, ICON_SPECS.audible.paths));
     indicators.appendChild(audio);
   }
   if (rt?.loaded && !isActive && !rt.loading) {
     const dot = document.createElement('span');
     dot.className = 'tab-live-dot';
-    dot.title = 'Loaded in background';
+    setTooltip(dot, 'Loaded in background');
     indicators.appendChild(dot);
   }
 }
@@ -1648,13 +1770,13 @@ async function init(): Promise<void> {
         : active.length > 1
           ? `${latest.filename} (+${active.length - 1})`
           : latest.filename;
-    name.title = latest.filename;
+    setTooltip(name, latest.filename);
 
     const close = document.createElement('button');
     close.type = 'button';
     close.className = 'dl-dock-close';
     close.textContent = '×';
-    close.title = latest.status === 'progressing' ? 'Cancel download' : 'Dismiss';
+    setTooltip(close, latest.status === 'progressing' ? 'Cancel download' : 'Dismiss');
     close.addEventListener('click', () => {
       if (latest.status === 'progressing') {
         void window.arcSidebar.cancelDownload(latest.id);
@@ -1730,8 +1852,20 @@ async function init(): Promise<void> {
 
   const initial = await window.arcSidebar.getSnapshot();
   if (historyBtn) {
-    historyBtn.title = initial.platform === 'darwin' ? 'History (⌘Y)' : 'History (Ctrl+H)';
+    setTooltip(historyBtn, initial.platform === 'darwin' ? 'History (⌘Y)' : 'History (Ctrl+H)');
   }
+  if (downloadsBtn) {
+    setTooltip(downloadsBtn, initial.platform === 'darwin' ? 'Downloads (⌘J)' : 'Downloads (Ctrl+J)');
+  }
+  installTooltips({
+    getBounds: (target) => {
+      if (els.sidebar.contains(target)) {
+        const rect = els.sidebar.getBoundingClientRect();
+        return { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+      }
+      return { left: 0, top: 0, right: window.innerWidth, bottom: window.innerHeight };
+    },
+  });
   render(initial);
 }
 

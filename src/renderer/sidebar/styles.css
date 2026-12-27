@@ -262,6 +262,24 @@ body.platform-darwin .sidebar-drag-strip {
   box-shadow: 0 0 0 2px color-mix(in srgb, var(--space-accent) 26%, transparent);
 }
 
+#url-pill.is-insecure {
+  background: rgba(245, 158, 11, 0.11);
+  border-color: rgba(245, 158, 11, 0.36);
+}
+
+#url-pill.is-insecure:hover {
+  background: rgba(245, 158, 11, 0.16);
+  border-color: rgba(245, 158, 11, 0.5);
+}
+
+#url-pill.is-insecure .url-pill-icon {
+  color: #fbbf24;
+}
+
+#url-pill.is-secure .url-pill-icon {
+  color: rgba(148, 210, 172, 0.85);
+}
+
 .url-pill-icon {
   display: inline-flex;
   align-items: center;

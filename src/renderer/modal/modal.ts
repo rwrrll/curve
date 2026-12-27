@@ -1,4 +1,5 @@
 import type { ModalBridge, ModalOpenPayload } from '../../shared/types';
+import { installTooltips, setTooltip } from '../shared/tooltips';
 
 declare global {
   interface Window {
@@ -70,7 +71,7 @@ function renderModal(payload: ModalOpenPayload): void {
       swatch.type = 'button';
       swatch.className = 'swatch-btn';
       swatch.style.backgroundColor = hex;
-      swatch.title = hex;
+      setTooltip(swatch, hex);
       swatch.setAttribute('aria-label', `Select color ${hex}`);
       if (hex.toLowerCase() === selectedAccent.toLowerCase()) {
         swatch.classList.add('is-selected');
@@ -373,4 +374,5 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
+installTooltips();
 window.arcModal.onOpen(renderModal);

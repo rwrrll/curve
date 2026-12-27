@@ -302,6 +302,24 @@ const ALLOWED_TAB_PROTOCOLS: Record<string, true> = {
   'https:': true,
 };
 
+export type ConnectionSecurityState = 'secure' | 'insecure' | 'neutral';
+
+/**
+ * Classifies a tab URL's transport security for address bar indicators.
+ */
+export function getConnectionSecurityState(rawUrl: string | undefined): ConnectionSecurityState {
+  const trimmed = (rawUrl ?? '').trim();
+  if (!trimmed) return 'neutral';
+  try {
+    const parsed = new URL(trimmed);
+    if (parsed.protocol === 'https:') return 'secure';
+    if (parsed.protocol === 'http:') return 'insecure';
+    return 'neutral';
+  } catch {
+    return 'neutral';
+  }
+}
+
 export function isAllowedTabUrl(rawUrl: string): boolean {
   // Reject control characters (tabs, CR, LF, NUL) that WHATWG URL parsers strip before scheme checks
   if (/[\u0000-\u001f\u007f]/.test(rawUrl)) return false;

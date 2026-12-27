@@ -112,7 +112,56 @@ resolve_version_for_tarball() {
   echo "$tag"
 }
 
+require_sha256_tool() {
+  if command -v sha256sum >/dev/null 2>&1 || command -v shasum >/dev/null 2>&1 || command -v openssl >/dev/null 2>&1; then
+    return 0
+  fi
+  echo "error: a SHA-256 verification tool (sha256sum, shasum, or openssl) is required to verify downloads." >&2
+  exit 1
+}
+
+verify_sha256() {
+  local dir="$1"
+  local shafile="$2"
+  local tarball="$3"
+
+  if command -v sha256sum >/dev/null 2>&1; then
+    (cd "$dir" && sha256sum -c "$shafile")
+    return
+  fi
+
+  if command -v shasum >/dev/null 2>&1; then
+    (cd "$dir" && shasum -a 256 -c "$shafile")
+    return
+  fi
+
+  if command -v openssl >/dev/null 2>&1; then
+    local expected actual
+    expected="$(awk -v target="$tarball" '{
+      file = $2
+      sub(/^\*/, "", file)
+      if (file == target) { print tolower($1); exit }
+    }' "${dir}/${shafile}")"
+    if [[ -z "$expected" ]]; then
+      echo "error: checksum entry for ${tarball} not found in ${shafile}." >&2
+      exit 1
+    fi
+    actual="$(openssl dgst -sha256 "${dir}/${tarball}" | awk '{print tolower($NF)}')"
+    if [[ "$actual" != "$expected" ]]; then
+      echo "error: SHA-256 checksum mismatch for ${tarball}." >&2
+      exit 1
+    fi
+    echo "${tarball}: OK"
+    return
+  fi
+
+  echo "error: a SHA-256 verification tool (sha256sum, shasum, or openssl) is required to verify ${tarball}." >&2
+  exit 1
+}
+
 install_user() {
+  require_sha256_tool
+
   local ver
   ver="$(resolve_version_for_tarball)"
   local tarball="Curve-${ver}-linux-${ARCH}.tar.gz"
@@ -122,9 +171,7 @@ install_user() {
   curl -fsSL "${RELEASE_BASE}/${tarball}" -o "${TMP_DIR}/${tarball}"
   curl -fsSL "${RELEASE_BASE}/${shafile}" -o "${TMP_DIR}/${shafile}"
 
-  if command -v sha256sum >/dev/null 2>&1; then
-    (cd "$TMP_DIR" && sha256sum -c "$shafile")
-  fi
+  verify_sha256 "$TMP_DIR" "$shafile" "$tarball"
 
   tar -xzf "${TMP_DIR}/${tarball}" -C "$TMP_DIR"
   local staged="${TMP_DIR}/curve-linux-${ARCH}"

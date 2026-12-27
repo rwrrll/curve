@@ -5,6 +5,7 @@ import {
   extractExternalUrlsFromArgv,
   formatDisplayUrl,
   formatWindowTitle,
+  getConnectionSecurityState,
   getDisplayHost,
   isAllowedTabUrl,
   getMonogram,
@@ -282,6 +283,7 @@ describe('isAllowedTabUrl', () => {
     assert.equal(isAllowedTabUrl('https://example.com/path'), true);
     assert.equal(isAllowedTabUrl('http://localhost:3000'), true);
     assert.equal(isAllowedTabUrl('about:blank'), true);
+    assert.equal(isAllowedTabUrl('curve://history'), true);
 
     assert.equal(isAllowedTabUrl('file:///etc/passwd'), false);
     assert.equal(isAllowedTabUrl('fi\tle:///etc/passwd'), false);
@@ -289,6 +291,18 @@ describe('isAllowedTabUrl', () => {
     assert.equal(isAllowedTabUrl('\tfile:///tmp/test.html'), false);
     assert.equal(isAllowedTabUrl('javascript:alert(1)'), false);
     assert.equal(isAllowedTabUrl('data:text/html,<h1>hi</h1>'), false);
+  });
+});
+
+describe('getConnectionSecurityState', () => {
+  it('distinguishes secure HTTPS, insecure HTTP, and neutral internal URLs', () => {
+    assert.equal(getConnectionSecurityState('https://example.com/login'), 'secure');
+    assert.equal(getConnectionSecurityState('http://example.com/login'), 'insecure');
+    assert.equal(getConnectionSecurityState('http://127.0.0.1:8080'), 'insecure');
+    assert.equal(getConnectionSecurityState('curve://history'), 'neutral');
+    assert.equal(getConnectionSecurityState('about:blank'), 'neutral');
+    assert.equal(getConnectionSecurityState(''), 'neutral');
+    assert.equal(getConnectionSecurityState(undefined), 'neutral');
   });
 });
 

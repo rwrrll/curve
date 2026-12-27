@@ -1,3 +1,4 @@
+import { installTooltips, setTooltip } from '../shared/tooltips';
 import { formatBytes, type DownloadRecord } from '../../shared/downloads';
 import type { DownloadsBridge } from '../../shared/types';
 
@@ -37,7 +38,7 @@ function render(downloads: DownloadRecord[]): void {
     const name = document.createElement('div');
     name.className = 'dl-filename';
     name.textContent = dl.filename;
-    name.title = dl.filename;
+    setTooltip(name, dl.filename);
 
     const actions = document.createElement('div');
     actions.className = 'dl-actions';
@@ -143,5 +144,6 @@ window.addEventListener('keydown', (ev) => {
   }
 });
 
+installTooltips();
 window.arcDownloads.onUpdate(render);
 void window.arcDownloads.getDownloads().then(render);
