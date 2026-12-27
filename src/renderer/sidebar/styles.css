@@ -140,6 +140,10 @@ body.platform-darwin #sidebar {
   padding-top: 38px;
 }
 
+body.platform-darwin.mac-inline-nav #sidebar {
+  padding-top: 8px;
+}
+
 body.sidebar-animating #sidebar {
   transition:
     width 180ms cubic-bezier(0.2, 0.8, 0.2, 1),
@@ -168,16 +172,28 @@ body.platform-darwin .sidebar-drag-strip {
   height: 38px;
 }
 
+body.platform-darwin.mac-inline-nav .sidebar-drag-strip {
+  height: 8px;
+}
+
 /* ===========================
    Top Navigation Bar
    =========================== */
 #top-nav {
+  position: relative;
+  z-index: 1;
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 2px;
   margin-bottom: 8px;
   -webkit-app-region: drag;
+}
+
+body.platform-darwin.mac-inline-nav #top-nav {
+  min-height: 26px;
+  padding-left: 76px;
+  margin-bottom: 9px;
 }
 
 .nav-group {

@@ -37,6 +37,14 @@ declare global {
 const SVG_NS = 'http://www.w3.org/2000/svg';
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 420;
+const MAC_INLINE_NAV_MIN_WIDTH = 236;
+
+function syncMacInlineNav(width: number, platform: NodeJS.Platform | undefined): void {
+  document.body.classList.toggle(
+    'mac-inline-nav',
+    platform === 'darwin' && width >= MAC_INLINE_NAV_MIN_WIDTH,
+  );
+}
 const TOAST_DURATION_MS = 2400;
 
 interface DragState {
@@ -416,6 +424,7 @@ function applyThemeAndPlatform(snapshot: AppSnapshot): void {
       Math.min(MAX_SIDEBAR_WIDTH, snapshot.workspace.sidebar.width),
     );
     root.style.setProperty('--sidebar-width', `${clampedWidth}px`);
+    syncMacInlineNav(clampedWidth, snapshot.platform);
   }
 
   const wasCollapsed = document.body.classList.contains('sidebar-collapsed');
@@ -1550,6 +1559,7 @@ function setupResizer(): void {
       Math.max(MIN_SIDEBAR_WIDTH, Math.min(MAX_SIDEBAR_WIDTH, ev.clientX)),
     );
     document.documentElement.style.setProperty('--sidebar-width', `${clamped}px`);
+    syncMacInlineNav(clamped, currentSnapshot?.platform);
     pendingResizeWidth = clamped;
     if (resizeRafId === null) {
       resizeRafId = window.requestAnimationFrame(flushResize);
