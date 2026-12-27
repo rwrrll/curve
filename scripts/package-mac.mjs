@@ -1,4 +1,7 @@
+import { createPackage, getRawHeader } from '@electron/asar';
+import { flipFuses, FuseV1Options, FuseVersion } from '@electron/fuses';
 import { execFileSync } from 'node:child_process';
+import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -192,7 +195,7 @@ function buildReleaseArchives(bundlePath) {
   return { zipPath, dmgPath };
 }
 
-function main() {
+async function main() {
   if (process.platform !== 'darwin') {
     console.error('macOS packaging requires macOS.');
     process.exit(1);
@@ -225,18 +228,35 @@ function main() {
 
   const resourcesDir = path.join(appBundleDest, 'Contents', 'Resources');
   fs.rmSync(path.join(resourcesDir, 'default_app.asar'), { force: true });
+  fs.rmSync(path.join(resourcesDir, 'app'), { recursive: true, force: true });
 
-  const appDir = path.join(resourcesDir, 'app');
-  fs.mkdirSync(appDir, { recursive: true });
-  fs.cpSync(path.join(rootDir, 'dist'), path.join(appDir, 'dist'), { recursive: true });
+  const appAsarPath = path.join(resourcesDir, 'app.asar');
+  const asarStageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-asar-mac-'));
+  try {
+    fs.cpSync(path.join(rootDir, 'dist'), path.join(asarStageDir, 'dist'), { recursive: true });
 
-  // Keep name="curve" so userData stays ~/Library/Application Support/curve/
-  const runtimePkg = {
-    name: pkg.name,
-    version: pkg.version,
-    main: pkg.main,
-  };
-  fs.writeFileSync(path.join(appDir, 'package.json'), JSON.stringify(runtimePkg, null, 2) + '\n');
+    // Keep name="curve" so userData stays ~/Library/Application Support/curve/
+    const runtimePkg = {
+      name: pkg.name,
+      version: pkg.version,
+      main: pkg.main,
+    };
+    fs.writeFileSync(
+      path.join(asarStageDir, 'package.json'),
+      JSON.stringify(runtimePkg, null, 2) + '\n',
+    );
+
+    console.log('Packing app.asar...');
+    await createPackage(asarStageDir, appAsarPath);
+  } finally {
+    fs.rmSync(asarStageDir, { recursive: true, force: true });
+  }
+
+  const rawHeader = getRawHeader(appAsarPath);
+  const asarHeaderHash = crypto
+    .createHash('sha256')
+    .update(rawHeader.headerString)
+    .digest('hex');
 
   console.log('Generating macOS app icon...');
   buildIcns(path.join(resourcesDir, 'electron.icns'));
@@ -279,6 +299,37 @@ function main() {
   for (const cmd of urlTypeCommands) {
     execFileSync('/usr/libexec/PlistBuddy', ['-c', cmd, plistPath], { stdio: 'ignore' });
   }
+
+  // Embed ASAR header SHA-256 hash into Info.plist for ElectronAsarIntegrity validation
+  try {
+    execFileSync('/usr/libexec/PlistBuddy', ['-c', 'Delete :ElectronAsarIntegrity', plistPath], {
+      stdio: 'ignore',
+    });
+  } catch {
+    // Key didn't exist yet
+  }
+  const asarIntegrityCommands = [
+    'Add :ElectronAsarIntegrity dict',
+    'Add :ElectronAsarIntegrity:Resources/app.asar dict',
+    'Add :ElectronAsarIntegrity:Resources/app.asar:algorithm string SHA256',
+    `Add :ElectronAsarIntegrity:Resources/app.asar:hash string ${asarHeaderHash}`,
+  ];
+  for (const cmd of asarIntegrityCommands) {
+    execFileSync('/usr/libexec/PlistBuddy', ['-c', cmd, plistPath], { stdio: 'ignore' });
+  }
+
+  console.log(
+    'Flipping Electron security fuses (EnableCookieEncryption, OnlyLoadAppFromAsar, ASAR integrity, disable RunAsNode/NODE_OPTIONS/inspect)...',
+  );
+  await flipFuses(appBundleDest, {
+    version: FuseVersion.V1,
+    [FuseV1Options.EnableCookieEncryption]: true,
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true,
+    [FuseV1Options.EnableEmbeddedAsarIntegrityValidation]: true,
+  });
 
   console.log(`Codesigning app bundle with identity: ${SIGN_IDENTITY}`);
   codesignBundle(appBundleDest, SIGN_IDENTITY);
@@ -347,4 +398,4 @@ function main() {
   }
 }
 
-main();
+await main();

@@ -10,7 +10,6 @@
     "start": "npm run build && electron .",
     "dev": "npm run build && electron .",
     "migrate-arc": "npm run build && node dist/scripts/migrate-arc.js",
-    "migrate-arc-session": "npm run build && node dist/scripts/migrate-arc-session.js",
     "package:mac": "npm run build && node scripts/package-mac.mjs",
     "install:mac": "npm run build && node scripts/package-mac.mjs --install",
     "package:linux": "npm run build && node scripts/package-linux.mjs",
@@ -24,6 +23,8 @@
     "tldts": "^7.6.10"
   },
   "devDependencies": {
+    "@electron/asar": "^4.3.4",
+    "@electron/fuses": "^2.1.3",
     "@types/node": "^22.10.0",
     "electron": "^45.8.2",
     "esbuild": "^0.25.0",

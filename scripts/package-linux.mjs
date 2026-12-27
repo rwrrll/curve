@@ -1,3 +1,5 @@
+import { createPackage } from '@electron/asar';
+import { flipFuses, FuseV1Options, FuseVersion } from '@electron/fuses';
 import { execFileSync } from 'node:child_process';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
@@ -137,9 +139,11 @@ async function ensureElectronBinary() {
 
   const electronPkg = JSON.parse(fs.readFileSync(electronPkgPath, 'utf8'));
   const checksumsPath = path.join(rootDir, 'node_modules', 'electron', 'checksums.json');
-  const checksums = fs.existsSync(checksumsPath)
-    ? JSON.parse(fs.readFileSync(checksumsPath, 'utf8'))
-    : undefined;
+  if (!fs.existsSync(checksumsPath)) {
+    console.error(`Electron checksums.json not found at ${checksumsPath}; refusing unverified download.`);
+    process.exit(1);
+  }
+  const checksums = JSON.parse(fs.readFileSync(checksumsPath, 'utf8'));
 
   console.log(`Electron binary missing (skipped postinstall or Node extract-zip quirk); fetching Electron v${electronPkg.version} for linux-${arch}...`);
   const require = createRequire(import.meta.url);
@@ -178,17 +182,28 @@ async function stageLinuxBundle(destDir) {
 
   const resourcesDir = path.join(destDir, 'resources');
   fs.rmSync(path.join(resourcesDir, 'default_app.asar'), { force: true });
+  fs.rmSync(path.join(resourcesDir, 'app'), { recursive: true, force: true });
 
-  const appDir = path.join(resourcesDir, 'app');
-  fs.mkdirSync(appDir, { recursive: true });
-  fs.cpSync(path.join(rootDir, 'dist'), path.join(appDir, 'dist'), { recursive: true });
+  const appAsarPath = path.join(resourcesDir, 'app.asar');
+  const asarStageDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-asar-linux-'));
+  try {
+    fs.cpSync(path.join(rootDir, 'dist'), path.join(asarStageDir, 'dist'), { recursive: true });
 
-  const runtimePkg = {
-    name: pkg.name,
-    version: pkg.version,
-    main: pkg.main,
-  };
-  fs.writeFileSync(path.join(appDir, 'package.json'), `${JSON.stringify(runtimePkg, null, 2)}\n`);
+    const runtimePkg = {
+      name: pkg.name,
+      version: pkg.version,
+      main: pkg.main,
+    };
+    fs.writeFileSync(
+      path.join(asarStageDir, 'package.json'),
+      `${JSON.stringify(runtimePkg, null, 2)}\n`,
+    );
+
+    console.log('Packing app.asar...');
+    await createPackage(asarStageDir, appAsarPath);
+  } finally {
+    fs.rmSync(asarStageDir, { recursive: true, force: true });
+  }
 
   // Rename electron -> curve so app.isPackaged is true and process listings show "curve".
   const electronBin = path.join(destDir, 'electron');
@@ -197,6 +212,18 @@ async function stageLinuxBundle(destDir) {
     fs.renameSync(electronBin, appBin);
     fs.chmodSync(appBin, 0o755);
   }
+
+  console.log(
+    'Flipping Electron security fuses (EnableCookieEncryption, OnlyLoadAppFromAsar, disable RunAsNode/NODE_OPTIONS/inspect)...',
+  );
+  await flipFuses(appBin, {
+    version: FuseVersion.V1,
+    [FuseV1Options.EnableCookieEncryption]: true,
+    [FuseV1Options.RunAsNode]: false,
+    [FuseV1Options.EnableNodeOptionsEnvironmentVariable]: false,
+    [FuseV1Options.EnableNodeCliInspectArguments]: false,
+    [FuseV1Options.OnlyLoadAppFromAsar]: true,
+  });
 
   const wrapperPath = path.join(destDir, `${BINARY_NAME}-wrapper`);
   fs.writeFileSync(wrapperPath, buildWrapperScript(), 'utf8');
