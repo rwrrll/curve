@@ -376,7 +376,9 @@ describe('DownloadController', () => {
       assert.equal(fs.existsSync(item.savePath), true);
 
       msgDeferred.resolve({ response: 0 });
-      await flushMicrotasks();
+      await waitFor(
+        () => controller.getDownloads().find((d) => d.id === id)?.status === 'cancelled',
+      );
 
       assert.equal(saveDialogCalls, 0);
       assert.equal(fs.existsSync(item.savePath), false);
@@ -408,7 +410,9 @@ describe('DownloadController', () => {
       assert.equal(fs.existsSync(item.savePath), true);
 
       saveDeferred.resolve({ canceled: true });
-      await flushMicrotasks();
+      await waitFor(
+        () => controller.getDownloads().find((d) => d.id === id)?.status === 'cancelled',
+      );
 
       assert.equal(fs.existsSync(item.savePath), false);
       assert.equal(controller.getDownloads().find((d) => d.id === id)?.status, 'cancelled');
@@ -451,15 +455,15 @@ describe('DownloadController', () => {
       const id1 = controller.handleWillDownload(dmg, 'https://example.com');
       const id2 = controller.handleWillDownload(zip, 'https://example.com');
 
-      await flushMicrotasks();
+      await waitFor(() => activeDialogs === 1 && resolvers.length === 1);
       assert.equal(activeDialogs, 1);
 
       // Step through: dmg warning -> dmg save -> zip save
       for (let step = 0; step < 3; step += 1) {
+        await waitFor(() => resolvers.length > 0);
         const next = resolvers.shift();
         assert.ok(next, `expected dialog resolver at step ${step}`);
         next();
-        await flushMicrotasks();
       }
 
       dmg.emitDone('completed', 'dmg-data');
@@ -499,7 +503,9 @@ describe('DownloadController', () => {
       await flushMicrotasks();
 
       controller.cancel(id);
-      await flushMicrotasks();
+      await waitFor(
+        () => controller.getDownloads().find((d) => d.id === id)?.status === 'cancelled',
+      );
       assert.equal(item.cancelled, true);
       assert.equal(controller.getDownloads().find((d) => d.id === id)?.status, 'cancelled');
 
