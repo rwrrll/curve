@@ -1,15 +1,18 @@
-import { dialog, type BrowserWindow, type Session } from 'electron';
+import { dialog, shell, type BrowserWindow, type Session } from 'electron';
 import {
   describePermission,
   normalizePermissionOrigin,
   PermissionPolicyStore,
   PROMPTABLE_PERMISSION_LABELS,
+  tryConsumeExternalProtocolRateLimit,
   validateExternalProtocolUrl,
+  type ValidatedExternalProtocolUrl,
 } from '../shared/permissions';
 
 export interface PermissionController {
   store: PermissionPolicyStore;
   requestOriginPermission: (rawUrl: string, permission: string) => Promise<boolean>;
+  openExternalUrl: (rawSourceUrl: string, rawExternalUrl: string) => Promise<boolean>;
   revokePermission: (rawOrigin: string, key?: string) => boolean;
 }
 
@@ -20,6 +23,8 @@ export function installSessionPermissionHandlers(
   onChange?: () => void,
 ): PermissionController {
   const inflightPrompts = new Map<string, Promise<boolean>>();
+  const externalProtocolTimestampsByOrigin = new Map<string, number[]>();
+  let inflightExternalPrompt: Promise<boolean> | null = null;
 
   const promptForKeys = (
     origin: string,
@@ -69,29 +74,48 @@ export function installSessionPermissionHandlers(
     return promptPromise;
   };
 
-  const promptExternalProtocol = async (
+  const requestExternalProtocolApproval = async (
     origin: string,
-    displayUrl: string,
+    validated: ValidatedExternalProtocolUrl,
   ): Promise<boolean> => {
-    try {
-      const win = getWindow();
-      const opts: Electron.MessageBoxOptions = {
-        type: 'question',
-        title: 'Open External Link',
-        message: `${origin} wants to open an external application`,
-        detail: `${displayUrl}\n\nThis will only be allowed once and is not saved.`,
-        buttons: ['Cancel', 'Open'],
-        defaultId: 0,
-        cancelId: 0,
-      };
-      const res =
-        win && !win.isDestroyed()
-          ? await dialog.showMessageBox(win, opts)
-          : await dialog.showMessageBox(opts);
-      return res.response === 1;
-    } catch {
+    // Prevent stacked/colliding macOS sheets when an auth page triggers multiple redirect fallbacks at once
+    if (inflightExternalPrompt) {
       return false;
     }
+
+    const timestamps = externalProtocolTimestampsByOrigin.get(origin) ?? [];
+    const allowedByRateLimit = tryConsumeExternalProtocolRateLimit(timestamps, Date.now());
+    externalProtocolTimestampsByOrigin.set(origin, timestamps);
+    if (!allowedByRateLimit) {
+      return false;
+    }
+
+    const promptPromise = (async (): Promise<boolean> => {
+      try {
+        const win = getWindow();
+        const opts: Electron.MessageBoxOptions = {
+          type: 'question',
+          title: 'Open External Application',
+          message: `${origin} wants to open an external application (${validated.scheme})`,
+          detail: `${validated.displayUrl}\n\nThis will only be allowed once and is not saved.`,
+          buttons: ['Cancel', 'Open'],
+          defaultId: 0,
+          cancelId: 0,
+        };
+        const res =
+          win && !win.isDestroyed()
+            ? await dialog.showMessageBox(win, opts)
+            : await dialog.showMessageBox(opts);
+        return res.response === 1;
+      } catch {
+        return false;
+      } finally {
+        inflightExternalPrompt = null;
+      }
+    })();
+
+    inflightExternalPrompt = promptPromise;
+    return promptPromise;
   };
 
   ses.setPermissionCheckHandler((_webContents, permission, requestingOrigin, details) => {
@@ -107,8 +131,8 @@ export function installSessionPermissionHandlers(
       return;
     }
 
-    // Handle openExternal strictly: main frame only, allowlisted safe schemes (mailto:/tel:) only,
-    // explicit URL display, and never persisted across requests.
+    // Handle openExternal strictly: main frame only, dangerous/internal schemes blocked,
+    // explicit scheme + URL confirmation prompt, rate-limited, and never persisted.
     if (permission === 'openExternal') {
       if (details.isMainFrame !== true) {
         callback(false);
@@ -123,7 +147,7 @@ export function installSessionPermissionHandlers(
         callback(false);
         return;
       }
-      void promptExternalProtocol(origin, validated.displayUrl).then((allowed) =>
+      void requestExternalProtocolApproval(origin, validated).then((allowed) =>
         callback(allowed),
       );
       return;
@@ -163,6 +187,24 @@ export function installSessionPermissionHandlers(
     return promptForKeys(origin, permission, pendingKeys);
   };
 
+  const openExternalUrl = async (
+    rawSourceUrl: string,
+    rawExternalUrl: string,
+  ): Promise<boolean> => {
+    const origin = normalizePermissionOrigin(rawSourceUrl);
+    if (!origin) return false;
+    const validated = validateExternalProtocolUrl(rawExternalUrl);
+    if (!validated) return false;
+    const allowed = await requestExternalProtocolApproval(origin, validated);
+    if (!allowed) return false;
+    try {
+      await shell.openExternal(validated.url);
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
   const revokePermission = (rawOrigin: string, key?: string): boolean => {
     const changed = key ? store.revokePermissionKey(rawOrigin, key) : store.clearOrigin(rawOrigin);
     if (changed) {
@@ -171,5 +213,5 @@ export function installSessionPermissionHandlers(
     return changed;
   };
 
-  return { store, requestOriginPermission, revokePermission };
+  return { store, requestOriginPermission, openExternalUrl, revokePermission };
 }

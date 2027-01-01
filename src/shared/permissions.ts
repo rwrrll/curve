@@ -58,38 +58,145 @@ export const PROMPTABLE_PERMISSION_LABELS: Record<string, string> = {
   popups: 'open pop-up windows',
 };
 
-const ALLOWED_EXTERNAL_PROTOCOLS: Record<string, true> = {
-  'mailto:': true,
-  'tel:': true,
-};
+const BLOCKED_EXTERNAL_PROTOCOLS: ReadonlySet<string> = new Set([
+  // Web and browser-internal schemes (must stay inside browser navigation checks, never openExternal)
+  'http:',
+  'https:',
+  'ws:',
+  'wss:',
+  'about:',
+  'blob:',
+  'data:',
+  'filesystem:',
+  'javascript:',
+  'vbscript:',
+  'view-source:',
+  'chrome:',
+  'chrome-extension:',
+  'chrome-search:',
+  'chrome-untrusted:',
+  'devtools:',
+  'edge:',
+  'brave:',
+  'opera:',
+  'vivaldi:',
+  'curve:',
+  'moz-extension:',
+  // Local/remote filesystem, credential-leaking network protocols, and remote-control schemes
+  'file:',
+  'ftp:',
+  'ftps:',
+  'sftp:',
+  'smb:',
+  'cifs:',
+  'afp:',
+  'nfs:',
+  'dav:',
+  'davs:',
+  'webdav:',
+  'webdavs:',
+  'ssh:',
+  'telnet:',
+  'rlogin:',
+  'vnc:',
+  'rdp:',
+  'rdesktop:',
+  'ldap:',
+  'ldaps:',
+  'dict:',
+  'gopher:',
+  'jar:',
+  // Dangerous OS script/command/exploit-prone protocol handlers
+  'applescript:',
+  'script:',
+  'terminal:',
+  'iterm2:',
+  'disk:',
+  'disks:',
+  'ms-msdt:',
+  'search-ms:',
+  'search:',
+  'ms-officecmd:',
+  'ms-word:',
+  'ms-excel:',
+  'ms-powerpoint:',
+  'ms-access:',
+  'ms-project:',
+  'ms-publisher:',
+  'ms-visio:',
+  'mhtml:',
+  'mk:',
+  'res:',
+  'its:',
+  'ms-its:',
+  'hcp:',
+  'shell:',
+  'cmd:',
+  'powershell:',
+  'wscript:',
+  'cscript:',
+  'mshta:',
+  'jscript:',
+]);
+
+const VALID_CUSTOM_SCHEME_RE = /^[a-z][a-z0-9+.-]{1,63}:$/;
+const MAX_EXTERNAL_URL_LENGTH = 16_384;
 const MAX_EXTERNAL_URL_DISPLAY = 200;
 
+export interface ValidatedExternalProtocolUrl {
+  url: string;
+  scheme: string;
+  displayUrl: string;
+}
+
 /**
- * Validates an external protocol URL requested via `openExternal`.
- * Only explicitly allowlisted safe protocols (`mailto:`, `tel:`) are permitted,
- * and control/bidi characters are rejected.
+ * Validates an external protocol URL requested via `openExternal` or a custom-scheme
+ * redirect (e.g. `mailto:`, `tel:`, `app.cradle://...`, `slack://...`, `vscode://...`).
+ * Rejects dangerous/built-in/network-share schemes, malformed schemes, oversized URLs,
+ * and control/bidi spoofing characters. Every permitted URL still requires an explicit
+ * one-time user confirmation prompt before launch.
  */
 export function validateExternalProtocolUrl(
   rawUrl: string | undefined,
-): { url: string; displayUrl: string } | null {
+): ValidatedExternalProtocolUrl | null {
   if (!rawUrl || /[\u0000-\u001f\u007f\u200b-\u200f\u202a-\u202e\u2066-\u2069\ufeff]/.test(rawUrl)) {
     return null;
   }
   const trimmed = rawUrl.trim();
-  if (!trimmed || trimmed.length > 2048) return null;
+  if (!trimmed || trimmed.length > MAX_EXTERNAL_URL_LENGTH) return null;
   try {
     const parsed = new URL(trimmed);
-    if (!ALLOWED_EXTERNAL_PROTOCOLS[parsed.protocol]) {
+    const scheme = parsed.protocol.toLowerCase();
+    if (!VALID_CUSTOM_SCHEME_RE.test(scheme) || BLOCKED_EXTERNAL_PROTOCOLS.has(scheme)) {
       return null;
     }
     const displayUrl =
       trimmed.length > MAX_EXTERNAL_URL_DISPLAY
         ? `${trimmed.slice(0, MAX_EXTERNAL_URL_DISPLAY - 1)}…`
         : trimmed;
-    return { url: trimmed, displayUrl };
+    return { url: trimmed, scheme, displayUrl };
   } catch {
     return null;
   }
+}
+
+export const EXTERNAL_PROTOCOL_RATE_LIMIT_WINDOW_MS = 10_000;
+export const EXTERNAL_PROTOCOL_RATE_LIMIT_MAX = 5;
+
+export function tryConsumeExternalProtocolRateLimit(
+  timestamps: number[],
+  now: number,
+  windowMs = EXTERNAL_PROTOCOL_RATE_LIMIT_WINDOW_MS,
+  maxRequests = EXTERNAL_PROTOCOL_RATE_LIMIT_MAX,
+): boolean {
+  while (timestamps.length > 0 && now - (timestamps[0] ?? 0) > windowMs) {
+    timestamps.shift();
+  }
+  if (timestamps.length >= maxRequests) {
+    return false;
+  }
+  timestamps.push(now);
+  return true;
 }
 
 export function normalizePermissionOrigin(rawUrl: string | undefined): string | null {

@@ -14,6 +14,7 @@ import {
   evaluatePopupRequest,
   normalizePermissionOrigin,
   tryConsumePopupRateLimit,
+  validateExternalProtocolUrl,
   type FrameActivationState,
 } from '../shared/permissions';
 import {
@@ -55,6 +56,7 @@ export interface ViewManagerCallbacks {
   ) => void;
   onRuntimeChange: () => void;
   onOpenNewTab: (url: string, activate: boolean) => void;
+  onOpenExternalUrl?: (sourceUrl: string, externalUrl: string) => void;
   onRequestPopupPermission?: (sourceUrl: string) => Promise<boolean>;
   onShortcut: (event: ShortcutEvent) => void;
   onFindResult?: (tabId: string, result: FindResultPayload) => void;
@@ -876,12 +878,58 @@ export class ViewManager {
     wc.on('will-navigate', (event, url) => {
       if (!isAllowedTabUrl(url)) {
         event.preventDefault();
+        if (validateExternalProtocolUrl(url)) {
+          const topUrl = wc.getURL();
+          const topOrigin = normalizePermissionOrigin(topUrl);
+          const initiatorOrigin =
+            normalizePermissionOrigin(event.initiator?.origin) ??
+            normalizePermissionOrigin(event.initiator?.url);
+          if (topOrigin && (!initiatorOrigin || initiatorOrigin === topOrigin)) {
+            this.callbacks.onOpenExternalUrl?.(topUrl, url);
+          }
+        }
+      }
+    });
+
+    wc.on('will-redirect', (details) => {
+      if (details.isMainFrame) {
+        if (!isAllowedTabUrl(details.url) && !validateExternalProtocolUrl(details.url)) {
+          details.preventDefault();
+        }
+        return;
+      }
+      if (!isAllowedSubframeUrl(details.url)) {
+        details.preventDefault();
+        if (validateExternalProtocolUrl(details.url)) {
+          const topUrl = wc.getURL();
+          const topOrigin = normalizePermissionOrigin(topUrl);
+          const initiatorOrigin =
+            normalizePermissionOrigin(details.initiator?.origin) ??
+            normalizePermissionOrigin(details.initiator?.url) ??
+            normalizePermissionOrigin(details.frame?.parent?.origin) ??
+            normalizePermissionOrigin(details.frame?.parent?.url);
+          if (topOrigin && initiatorOrigin === topOrigin) {
+            this.callbacks.onOpenExternalUrl?.(topUrl, details.url);
+          }
+        }
       }
     });
 
     wc.on('will-frame-navigate', (details) => {
       if (!details.isMainFrame && !isAllowedSubframeUrl(details.url)) {
         details.preventDefault();
+        if (validateExternalProtocolUrl(details.url)) {
+          const topUrl = wc.getURL();
+          const topOrigin = normalizePermissionOrigin(topUrl);
+          const initiatorOrigin =
+            normalizePermissionOrigin(details.initiator?.origin) ??
+            normalizePermissionOrigin(details.initiator?.url) ??
+            normalizePermissionOrigin(details.frame?.parent?.origin) ??
+            normalizePermissionOrigin(details.frame?.parent?.url);
+          if (topOrigin && initiatorOrigin === topOrigin) {
+            this.callbacks.onOpenExternalUrl?.(topUrl, details.url);
+          }
+        }
       }
     });
 
@@ -921,6 +969,18 @@ export class ViewManager {
 
     wc.setWindowOpenHandler(({ url, disposition, referrer }) => {
       if (!url || !isAllowedTabUrl(url)) {
+        if (url && validateExternalProtocolUrl(url)) {
+          const topUrl = wc.getURL();
+          const topOrigin = normalizePermissionOrigin(topUrl);
+          const referrerOrigin = normalizePermissionOrigin(referrer?.url);
+          const focused = getFocusedFrameInfo();
+          const sameOriginSource = referrerOrigin
+            ? referrerOrigin === topOrigin
+            : !focused.origin || focused.origin === topOrigin;
+          if (topOrigin && sameOriginSource) {
+            this.callbacks.onOpenExternalUrl?.(topUrl, url);
+          }
+        }
         return { action: 'deny' };
       }
       const now = Date.now();

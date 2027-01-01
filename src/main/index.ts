@@ -1953,6 +1953,9 @@ function createBrowserWindowContext(options: {
         }
         broadcastState(ctx);
       },
+      onOpenExternalUrl: (sourceUrl, externalUrl) => {
+        void ctx.permissionController.openExternalUrl(sourceUrl, externalUrl);
+      },
       onRequestPopupPermission: async (sourceUrl) => {
         return ctx.permissionController.requestOriginPermission(sourceUrl, 'popups');
       },

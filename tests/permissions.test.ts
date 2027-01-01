@@ -6,6 +6,7 @@ import {
   normalizePermissionOrigin,
   PermissionPolicyStore,
   PROMPTABLE_PERMISSION_LABELS,
+  tryConsumeExternalProtocolRateLimit,
   tryConsumePopupRateLimit,
   validateExternalProtocolUrl,
 } from '../src/shared/permissions';
@@ -64,22 +65,70 @@ describe('PermissionPolicyStore', () => {
     assert.equal(describePermission('media', ['audio', 'video']), 'use your camera and microphone');
   });
 
-  it('does not treat openExternal as a sticky promptable permission and restricts schemes', () => {
+  it('does not treat openExternal as a sticky promptable permission and validates custom app schemes safely', () => {
     assert.equal('openExternal' in PROMPTABLE_PERMISSION_LABELS, false);
     assert.deepEqual(validateExternalProtocolUrl('mailto:user@example.com'), {
       url: 'mailto:user@example.com',
+      scheme: 'mailto:',
       displayUrl: 'mailto:user@example.com',
     });
     assert.deepEqual(validateExternalProtocolUrl('tel:+1-555-0100'), {
       url: 'tel:+1-555-0100',
+      scheme: 'tel:',
       displayUrl: 'tel:+1-555-0100',
     });
-    assert.equal(validateExternalProtocolUrl('file:///etc/passwd'), null);
-    assert.equal(validateExternalProtocolUrl('javascript:alert(1)'), null);
-    assert.equal(validateExternalProtocolUrl('vscode://file/tmp/a'), null);
-    assert.equal(validateExternalProtocolUrl('mailto:a@b.com\nX-Inject: 1'), null);
-    assert.equal(validateExternalProtocolUrl('mailto:\u202eevil@example.com'), null);
-    assert.equal(validateExternalProtocolUrl(undefined), null);
+
+    // Desktop app deep links and OAuth callbacks (including dotted schemes & long JWT tokens)
+    assert.deepEqual(validateExternalProtocolUrl('app.cradle://auth/callback?code=abc123'), {
+      url: 'app.cradle://auth/callback?code=abc123',
+      scheme: 'app.cradle:',
+      displayUrl: 'app.cradle://auth/callback?code=abc123',
+    });
+    assert.deepEqual(validateExternalProtocolUrl('vscode://file/tmp/a'), {
+      url: 'vscode://file/tmp/a',
+      scheme: 'vscode:',
+      displayUrl: 'vscode://file/tmp/a',
+    });
+    const longJwtCallback = `app.cradle://auth?token=${'a'.repeat(3000)}`;
+    const validatedLong = validateExternalProtocolUrl(longJwtCallback);
+    assert.ok(validatedLong);
+    assert.equal(validatedLong.scheme, 'app.cradle:');
+    assert.equal(validatedLong.url, longJwtCallback);
+    assert.equal(validatedLong.displayUrl.length, 200);
+    assert.ok(validatedLong.displayUrl.endsWith('…'));
+
+    // Dangerous, web-internal, network-share, and exploit-prone schemes must stay blocked
+    for (const blocked of [
+      'http://example.com',
+      'https://example.com',
+      'file:///etc/passwd',
+      'javascript:alert(1)',
+      'data:text/html,hi',
+      'blob:https://example.com/123',
+      'curve://history',
+      'chrome://settings',
+      'smb://evil.example/share',
+      'afp://evil.example/share',
+      'ssh://user@evil.example',
+      'applescript://com.apple.scripteditor',
+      'ms-msdt:/id PCWDiagnostic',
+      'search-ms:query=test',
+      'mailto:a@b.com\nX-Inject: 1',
+      'mailto:\u202eevil@example.com',
+      `app.cradle://auth?token=${'x'.repeat(20_000)}`,
+      undefined,
+    ]) {
+      assert.equal(validateExternalProtocolUrl(blocked), null, `expected blocked: ${String(blocked)}`);
+    }
+  });
+
+  it('rate-limits external protocol prompts per origin', () => {
+    const timestamps: number[] = [];
+    for (let i = 0; i < 5; i += 1) {
+      assert.equal(tryConsumeExternalProtocolRateLimit(timestamps, 1_000 + i * 100, 10_000, 5), true);
+    }
+    assert.equal(tryConsumeExternalProtocolRateLimit(timestamps, 2_000, 10_000, 5), false);
+    assert.equal(tryConsumeExternalProtocolRateLimit(timestamps, 12_000, 10_000, 5), true);
   });
 
   it('scopes popup activation and origin attribution per requesting frame', () => {
