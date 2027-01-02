@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
-import { spawn } from 'node:child_process';
+import { execFileSync, spawn } from 'node:child_process';
 import fs from 'node:fs';
 import http from 'node:http';
+import https from 'node:https';
 import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -76,12 +77,63 @@ async function evalInTarget(target, expression) {
 
 async function main() {
   const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-e2e-'));
+  const certKeyPath = path.join(dataDir, 'selfsigned-key.pem');
+  const certPemPath = path.join(dataDir, 'selfsigned-cert.pem');
+  execFileSync(
+    'openssl',
+    [
+      'req',
+      '-x509',
+      '-newkey',
+      'rsa:2048',
+      '-keyout',
+      certKeyPath,
+      '-out',
+      certPemPath,
+      '-days',
+      '1',
+      '-nodes',
+      '-subj',
+      '/CN=127.0.0.1/O=Curve Test Gateway',
+      '-addext',
+      'subjectAltName=IP:127.0.0.1',
+    ],
+    { stdio: 'ignore' },
+  );
+
+  const httpsServer = https.createServer(
+    {
+      key: fs.readFileSync(certKeyPath),
+      cert: fs.readFileSync(certPemPath),
+    },
+    (req, res) => {
+      if (req.url === '/api/status') {
+        res.writeHead(200, { 'Content-Type': 'application/json' });
+        res.end(JSON.stringify({ ok: true, device: 'UDM-Test' }));
+        return;
+      }
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(
+        `<!doctype html><title>Gateway Console</title><body><h1>Gateway Console OK</h1><div id="api-status">loading</div><script>fetch('/api/status').then((r) => r.json()).then((d) => { document.getElementById('api-status').textContent = d.device; }).catch((e) => { document.getElementById('api-status').textContent = 'err:' + e.message; });</script></body>`,
+      );
+    },
+  );
+  await new Promise((resolve) => httpsServer.listen(0, '127.0.0.1', resolve));
+  const { port: httpsPort } = httpsServer.address();
+  const selfSignedOrigin = `https://127.0.0.1:${httpsPort}`;
+  const selfSignedGatewayUrl = `${selfSignedOrigin}/gateway`;
+
   const tinyPng = Buffer.from(
     'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+X2dIAAAAASUVORK5CYII=',
     'base64',
   );
   const faviconRequestCookies = [];
   const server = http.createServer((req, res) => {
+    if (req.url === '/redirect-gateway') {
+      res.writeHead(302, { Location: selfSignedGatewayUrl });
+      res.end();
+      return;
+    }
     if (req.url === '/protected') {
       const expected = `Basic ${Buffer.from('alice:secret123').toString('base64')}`;
       if (req.headers.authorization !== expected) {
@@ -113,6 +165,34 @@ async function main() {
       res.end('<!doctype html><title>Normal Seed</title><body><div id="norm-cookie"></div><script>document.getElementById("norm-cookie").textContent = document.cookie;</script></body>');
       return;
     }
+    if (req.url === '/webauthn-test') {
+      res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+      res.end(`<!doctype html><title>WebAuthn Test</title><body>
+        <button id="start-wa">Start</button>
+        <div id="wa-status">idle</div>
+        <script>
+          window.__runWebAuthn = () => {
+            const el = document.getElementById('wa-status');
+            el.textContent = 'pending';
+            return navigator.credentials.get({
+              publicKey: {
+                challenge: new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]),
+                rpId: 'localhost',
+                timeout: 60000,
+                allowCredentials: [{ type: 'public-key', id: new Uint8Array([9, 8, 7, 6]) }],
+              },
+            }).then(
+              () => { el.textContent = 'resolved'; return 'resolved'; },
+              (err) => { el.textContent = 'error:' + err.name; return 'error:' + err.name; }
+            );
+          };
+          document.getElementById('start-wa').addEventListener('click', () => {
+            void window.__runWebAuthn();
+          });
+        </script>
+      </body>`);
+      return;
+    }
     res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
     if (req.url === '/fav') {
       res.end('<!doctype html><title>Favorite One</title><body><h1>Favorite One</h1></body>');
@@ -132,6 +212,7 @@ async function main() {
   const protectedPageUrl = `http://127.0.0.1:${port}/protected`;
   const normalSeedUrl = `http://127.0.0.1:${port}/normal-seed`;
   const cookieCheckUrl = `http://127.0.0.1:${port}/cookie-check`;
+  const redirectGatewayUrl = `http://127.0.0.1:${port}/redirect-gateway`;
 
   // Seed a clean workspace with 1 favorite + 1 active unpinned tab
   const workspace = {
@@ -576,10 +657,197 @@ async function main() {
     assert.equal(remainingPrivateTabs, 0);
     console.log('✓ 8. Cmd+Shift+N opened isolated Private Window with isolated favicons, New Session Reload/Close rotation, and zero leaks');
 
+    // 9. WebAuthn pending modal -> Cancel resolves hang immediately with NotAllowedError,
+    //    and "Skip passkeys" disables subsequent prompts cleanly
+    const webAuthnUrl = `http://localhost:${port}/webauthn-test`;
+    await evalInTarget(
+      sidebar,
+      `window.arcSidebar.createTab(${JSON.stringify(webAuthnUrl)})`,
+    );
+    const webAuthnTab = await waitForTarget((t) => t.url === webAuthnUrl, 'webauthn test tab');
+    await sleep(300);
+
+    // Trigger WebAuthn get() — should show the Curve waiting modal instead of hanging silently
+    await evalInTarget(webAuthnTab, `document.getElementById('start-wa').click(); true;`);
+    let cancelBtnVisible = false;
+    for (let i = 0; i < 30; i += 1) {
+      cancelBtnVisible = await evalInTarget(
+        modalTarget,
+        `Boolean(document.getElementById('btn-webauthn-cancel'))`,
+      );
+      if (cancelBtnVisible) break;
+      await sleep(100);
+    }
+    assert.equal(cancelBtnVisible, true, 'Expected WebAuthn pending modal with Cancel button');
+
+    await evalInTarget(modalTarget, `document.getElementById('btn-webauthn-cancel').click()`);
+    let waStatusAfterCancel = '';
+    for (let i = 0; i < 20; i += 1) {
+      waStatusAfterCancel = await evalInTarget(
+        webAuthnTab,
+        `document.getElementById('wa-status')?.textContent || ''`,
+      );
+      if (waStatusAfterCancel.startsWith('error:')) break;
+      await sleep(100);
+    }
+    assert.equal(
+      waStatusAfterCancel,
+      'error:NotAllowedError',
+      `Expected Cancel to reject WebAuthn with NotAllowedError, got ${waStatusAfterCancel}`,
+    );
+
+    // Trigger again and click "Skip passkeys" -> rejects immediately AND disables future prompts
+    await evalInTarget(webAuthnTab, `document.getElementById('start-wa').click(); true;`);
+    let disableBtnVisible = false;
+    for (let i = 0; i < 30; i += 1) {
+      disableBtnVisible = await evalInTarget(
+        modalTarget,
+        `Boolean(document.getElementById('btn-webauthn-disable'))`,
+      );
+      if (disableBtnVisible) break;
+      await sleep(100);
+    }
+    assert.equal(disableBtnVisible, true, 'Expected WebAuthn pending modal with Skip passkeys button');
+    await evalInTarget(modalTarget, `document.getElementById('btn-webauthn-disable').click()`);
+    await sleep(300);
+
+    const waAfterDisable = await evalInTarget(webAuthnTab, `window.__runWebAuthn()`);
+    assert.equal(
+      waAfterDisable,
+      'error:NotAllowedError',
+      `Expected disabled WebAuthn to fail fast with NotAllowedError, got ${waAfterDisable}`,
+    );
+    console.log('✓ 9. WebAuthn pending modal unblocks hung passkey prompts via Cancel and Skip passkeys');
+
+    // 10. HTTP -> HTTPS self-signed certificate flow (e.g. local router/UDM gateway):
+    //     Go Back blocks safely; Proceed Anyway accepts for session, loads page + fetch(),
+    //     shows warning pill (not secure lock), does not re-prompt on reload, and can be revoked
+    await evalInTarget(sidebar, `window.arcSidebar.createTab(${JSON.stringify(redirectGatewayUrl)})`);
+    let certModalState = null;
+    for (let i = 0; i < 40; i += 1) {
+      certModalState = await evalInTarget(
+        modalTarget,
+        `(() => {
+          const proceed = document.getElementById('btn-cert-proceed');
+          if (!proceed) return null;
+          return {
+            title: document.getElementById('modal-title')?.textContent?.trim() || '',
+            domain: document.querySelector('.modal-auth-domain')?.textContent?.trim() || '',
+            errorTitle: document.querySelector('.modal-cert-error-title')?.textContent?.trim() || '',
+            proceedText: proceed.textContent?.trim() || '',
+            cancelText: document.getElementById('btn-cert-cancel')?.textContent?.trim() || '',
+          };
+        })()`,
+      );
+      if (certModalState) break;
+      await sleep(100);
+    }
+    assert.deepEqual(certModalState, {
+      title: 'Connection Not Private',
+      domain: `127.0.0.1:${httpsPort}`,
+      errorTitle: 'Untrusted Certificate Authority',
+      proceedText: 'Proceed Anyway',
+      cancelText: 'Go Back',
+    });
+
+    // Click "Go Back" -> rejects connection and stores no exception
+    await evalInTarget(modalTarget, `document.getElementById('btn-cert-cancel').click()`);
+    await sleep(300);
+    const targetsAfterReject = await getTargets();
+    const rejectedTarget = targetsAfterReject.find((t) => t.url === selfSignedGatewayUrl);
+    if (rejectedTarget) {
+      const rejectedText =
+        (await evalInTarget(rejectedTarget, `document.body?.textContent?.trim() || ''`)) || '';
+      assert.equal(
+        rejectedText.includes('Gateway Console OK'),
+        false,
+        `Rejected self-signed certificate should not load gateway content, got: ${rejectedText}`,
+      );
+    }
+
+    // Navigate again and click "Proceed Anyway" -> accepts cert for this session
+    await evalInTarget(sidebar, `window.arcSidebar.createTab(${JSON.stringify(redirectGatewayUrl)})`);
+    let proceedVisible = false;
+    for (let i = 0; i < 40; i += 1) {
+      proceedVisible = await evalInTarget(
+        modalTarget,
+        `Boolean(document.getElementById('btn-cert-proceed'))`,
+      );
+      if (proceedVisible) break;
+      await sleep(100);
+    }
+    assert.equal(proceedVisible, true, 'Expected cert modal on second attempt after Go Back');
+    await evalInTarget(modalTarget, `document.getElementById('btn-cert-proceed').click()`);
+
+    const gatewayTab = await waitForTarget(
+      (t) => t.url === selfSignedGatewayUrl && t.id !== rejectedTarget?.id,
+      'self-signed HTTPS gateway tab',
+    );
+    let apiStatus = '';
+    for (let i = 0; i < 30; i += 1) {
+      apiStatus =
+        (await evalInTarget(
+          gatewayTab,
+          `document.getElementById('api-status')?.textContent?.trim() || ''`,
+        )) || '';
+      if (apiStatus === 'UDM-Test') break;
+      await sleep(100);
+    }
+    assert.equal(apiStatus, 'UDM-Test', `Expected subresource fetch() to succeed, got ${apiStatus}`);
+
+    // Address bar must keep warning state (never show secure lock) with certificate exception tooltip
+    await sleep(200);
+    const certPillState = await evalInTarget(
+      sidebar,
+      `({
+        isInsecure: document.getElementById('url-pill')?.classList.contains('is-insecure') || false,
+        isSecure: document.getElementById('url-pill')?.classList.contains('is-secure') || false,
+        tooltip: document.getElementById('url-pill')?.dataset.tooltip || '',
+      })`,
+    );
+    assert.equal(certPillState.isInsecure, true);
+    assert.equal(certPillState.isSecure, false);
+    assert.ok(
+      certPillState.tooltip.includes('Certificate exception active'),
+      `Expected certificate exception tooltip, got: ${certPillState.tooltip}`,
+    );
+
+    // Reloading should NOT re-open the cert modal
+    await evalInTarget(sidebar, `window.arcSidebar.navReload()`);
+    await sleep(500);
+    const modalReopenedOnReload = await evalInTarget(
+      modalTarget,
+      `Boolean(document.getElementById('btn-cert-proceed'))`,
+    );
+    assert.equal(modalReopenedOnReload, false, 'Reloading an accepted certificate should not re-prompt');
+
+    // Revoking the certificate exception should clear it and re-prompt on the automatic reload
+    await evalInTarget(
+      sidebar,
+      `window.arcSidebar.revokeCertificateException(${JSON.stringify(selfSignedOrigin)})`,
+    );
+    let repromptedAfterRevoke = false;
+    for (let i = 0; i < 40; i += 1) {
+      repromptedAfterRevoke = await evalInTarget(
+        modalTarget,
+        `Boolean(document.getElementById('btn-cert-proceed'))`,
+      );
+      if (repromptedAfterRevoke) break;
+      await sleep(100);
+    }
+    assert.equal(
+      repromptedAfterRevoke,
+      true,
+      'Revoking certificate exception should re-prompt when reloading the page',
+    );
+    await evalInTarget(modalTarget, `document.getElementById('btn-cert-cancel').click()`);
+    console.log('✓ 10. Self-signed HTTPS gateway prompts cleanly, allows session-pinned Proceed Anyway + fetch(), warns in URL pill, and supports revocation');
+
     console.log('\nAll E2E regression tests passed!');
   } finally {
     proc.kill('SIGTERM');
     server.close();
+    httpsServer.close();
     await sleep(300);
     fs.rmSync(dataDir, { recursive: true, force: true });
   }

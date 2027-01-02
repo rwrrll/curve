@@ -15,6 +15,7 @@ export interface MenuFavoriteEntry {
 export interface MenuWorkspaceSnapshot {
   spaces: MenuSpaceEntry[];
   favorites: MenuFavoriteEntry[];
+  webAuthnEnabled: boolean;
 }
 
 function escapeMenuLabel(label: string): string {
@@ -46,6 +47,7 @@ export interface MenuActions {
   findStep: (forward: boolean) => void;
   toggleDownloads: () => void;
   openHistory: () => void;
+  toggleWebAuthnEnabled: (enabled: boolean) => void;
 }
 
 export function setupApplicationMenu(
@@ -238,6 +240,13 @@ export function setupApplicationMenu(
         { role: 'zoomOut' },
         { type: 'separator' },
         { role: 'togglefullscreen' },
+        { type: 'separator' },
+        {
+          label: 'Allow Passkeys & Security Keys',
+          type: 'checkbox',
+          checked: snapshot?.webAuthnEnabled ?? true,
+          click: (menuItem) => actions.toggleWebAuthnEnabled(menuItem.checked),
+        },
         { type: 'separator' },
         {
           label: 'Tab DevTools',

@@ -278,6 +278,11 @@ async function main() {
   plistSet(plistPath, 'CFBundleIdentifier', BUNDLE_ID);
   plistSet(plistPath, 'CFBundleVersion', pkg.version);
   plistSet(plistPath, 'CFBundleShortVersionString', pkg.version);
+  plistSet(
+    plistPath,
+    'NSLocalNetworkUsageDescription',
+    '"Curve needs access to your local network to connect to local routers, gateways, and development servers."',
+  );
 
   // Register http/https URL schemes so macOS lists Curve under Default web browser
   try {

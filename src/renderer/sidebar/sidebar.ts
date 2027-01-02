@@ -1,4 +1,5 @@
 import { installTooltips, setTooltip } from '../shared/tooltips';
+import type { CertificateExceptionEntry } from '../../shared/cert-errors';
 import { formatBytes, type DownloadRecord } from '../../shared/downloads';
 import type {
   AppSnapshot,
@@ -284,20 +285,24 @@ const ICON_SPECS = {
 let lastUrlSecurityState: ConnectionSecurityState | null = null;
 let currentActiveOrigin: string | null = null;
 let currentActivePermissions: SitePermissionEntry[] = [];
+let currentActiveCertException: CertificateExceptionEntry | null = null;
 
 function setUrlSecurityIndicator(
   security: ConnectionSecurityState,
   origin: string | null,
   permissions: SitePermissionEntry[],
+  certException: CertificateExceptionEntry | null,
 ): void {
   currentActiveOrigin = origin;
   currentActivePermissions = permissions;
+  currentActiveCertException = certException;
 
+  const effectiveSecurity: ConnectionSecurityState = certException ? 'insecure' : security;
   const activeCapture = permissions.filter((p) => p.decision === 'allow' && p.sensitiveCapture);
   const hasAnyPermissions = permissions.length > 0;
 
-  els.urlPill.classList.toggle('is-insecure', security === 'insecure');
-  els.urlPill.classList.toggle('is-secure', security === 'secure');
+  els.urlPill.classList.toggle('is-insecure', effectiveSecurity === 'insecure');
+  els.urlPill.classList.toggle('is-secure', effectiveSecurity === 'secure');
   els.urlPill.classList.toggle('has-active-capture', activeCapture.length > 0);
   els.urlPill.classList.toggle(
     'has-site-permissions',
@@ -305,12 +310,12 @@ function setUrlSecurityIndicator(
   );
   els.urlPillIcon.classList.toggle('is-interactive', origin !== null);
 
-  if (lastUrlSecurityState !== security) {
-    lastUrlSecurityState = security;
+  if (lastUrlSecurityState !== effectiveSecurity) {
+    lastUrlSecurityState = effectiveSecurity;
     const spec =
-      security === 'insecure'
+      effectiveSecurity === 'insecure'
         ? ICON_SPECS.warning
-        : security === 'secure'
+        : effectiveSecurity === 'secure'
           ? ICON_SPECS.lock
           : ICON_SPECS.search;
     els.urlPillIcon.replaceChildren(createSvgIcon(spec.size, spec.paths));
@@ -320,11 +325,13 @@ function setUrlSecurityIndicator(
   if (activeCapture.length > 0) {
     const names = activeCapture.map((p) => p.label).join(', ');
     iconTooltip = `Active: ${names} · Click to manage or revoke`;
-  } else if (security === 'insecure') {
+  } else if (certException) {
+    iconTooltip = 'Not secure · Certificate exception active (Session only) · Click to manage';
+  } else if (effectiveSecurity === 'insecure') {
     iconTooltip = hasAnyPermissions
       ? 'Not secure (HTTP) · Click to manage permissions'
       : 'Not secure · Unencrypted HTTP connection';
-  } else if (security === 'secure') {
+  } else if (effectiveSecurity === 'secure') {
     iconTooltip = hasAnyPermissions
       ? 'Secure (HTTPS) · Click to manage permissions'
       : 'Connection is secure (HTTPS) · Site info';
@@ -333,15 +340,17 @@ function setUrlSecurityIndicator(
   setTooltip(
     els.urlPillIcon,
     iconTooltip,
-    security === 'insecure' ? 'warning' : 'default',
+    effectiveSecurity === 'insecure' ? 'warning' : 'default',
   );
   els.urlPill.setAttribute(
     'aria-label',
-    security === 'insecure'
-      ? 'Address bar — Not secure (HTTP)'
-      : security === 'secure'
-        ? 'Address bar — Secure (HTTPS)'
-        : 'Address bar',
+    certException
+      ? 'Address bar — Certificate warning bypassed'
+      : effectiveSecurity === 'insecure'
+        ? 'Address bar — Not secure (HTTP)'
+        : effectiveSecurity === 'secure'
+          ? 'Address bar — Secure (HTTPS)'
+          : 'Address bar',
   );
 }
 
@@ -350,17 +359,27 @@ async function openSitePermissionsMenu(): Promise<void> {
   if (!origin) return;
 
   const security = lastUrlSecurityState;
+  const certException = currentActiveCertException;
   const host = getDisplayHost(origin) || origin;
   const items: NativeContextMenuItem[] = [
     {
-      label:
-        security === 'insecure'
+      label: certException
+        ? `Certificate warning bypassed (${certException.errorCode}) — ${host}`
+        : security === 'insecure'
           ? `Not secure (HTTP) — ${host}`
           : `Secure connection (HTTPS) — ${host}`,
       enabled: false,
     },
-    { type: 'separator' },
   ];
+
+  if (certException) {
+    items.push({
+      id: 'revoke-cert-exception',
+      label: `Revoke Certificate Exception for ${host}`,
+    });
+  }
+
+  items.push({ type: 'separator' });
 
   if (currentActivePermissions.length === 0) {
     items.push({ label: 'No site permissions set', enabled: false });
@@ -382,7 +401,9 @@ async function openSitePermissionsMenu(): Promise<void> {
 
   const chosen = await window.arcSidebar.showContextMenu(items);
   if (!chosen) return;
-  if (chosen === 'revoke-all') {
+  if (chosen === 'revoke-cert-exception') {
+    await window.arcSidebar.revokeCertificateException(origin);
+  } else if (chosen === 'revoke-all') {
     await window.arcSidebar.revokeSitePermission(origin);
   } else if (chosen.startsWith('revoke:')) {
     await window.arcSidebar.revokeSitePermission(origin, chosen.slice('revoke:'.length));
@@ -546,7 +567,9 @@ function renderTopNavAndUrl(snapshot: AppSnapshot): void {
     const security = getConnectionSecurityState(effectiveUrl);
     const activeOrigin = normalizePermissionOrigin(effectiveUrl);
     const originPerms = (activeOrigin && snapshot.sitePermissions?.[activeOrigin]) || [];
-    setUrlSecurityIndicator(security, activeOrigin, originPerms);
+    const certException =
+      (activeOrigin && snapshot.certificateExceptions?.[activeOrigin]) || null;
+    setUrlSecurityIndicator(security, activeOrigin, originPerms, certException);
 
     const urlParts = splitDisplayUrlParts(effectiveUrl);
     if (urlParts) {
@@ -568,16 +591,18 @@ function renderTopNavAndUrl(snapshot: AppSnapshot): void {
     els.urlPillText.classList.remove('placeholder');
     setTooltip(
       els.urlPill,
-      security === 'insecure'
-        ? `Not secure · Unencrypted HTTP\n${effectiveUrl || getTabDisplayTitle(activeTab)}`
-        : security === 'secure'
-          ? `Secure (HTTPS)\n${effectiveUrl || getTabDisplayTitle(activeTab)}`
-          : effectiveUrl || getTabDisplayTitle(activeTab),
-      security === 'insecure' ? 'warning' : 'default',
+      certException
+        ? `Not secure · Certificate exception active (Session only)\n${effectiveUrl || getTabDisplayTitle(activeTab)}`
+        : security === 'insecure'
+          ? `Not secure · Unencrypted HTTP\n${effectiveUrl || getTabDisplayTitle(activeTab)}`
+          : security === 'secure'
+            ? `Secure (HTTPS)\n${effectiveUrl || getTabDisplayTitle(activeTab)}`
+            : effectiveUrl || getTabDisplayTitle(activeTab),
+      certException || security === 'insecure' ? 'warning' : 'default',
     );
     els.btnCopyUrl.hidden = !effectiveUrl;
   } else {
-    setUrlSecurityIndicator('neutral', null, []);
+    setUrlSecurityIndicator('neutral', null, [], null);
     els.urlPillText.textContent = 'Search or enter URL...';
     els.urlPillText.classList.add('placeholder');
     setTooltip(els.urlPill, 'Search or enter URL');

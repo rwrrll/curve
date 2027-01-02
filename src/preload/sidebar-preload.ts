@@ -125,6 +125,8 @@ const api: SidebarBridge = {
   resetPrivateSession: (): Promise<void> => ipcRenderer.invoke(IPC.PRIVATE_NEW_SESSION),
   revokeSitePermission: (origin: string, key?: string): Promise<void> =>
     ipcRenderer.invoke(IPC.REVOKE_SITE_PERMISSION, origin, key),
+  revokeCertificateException: (origin: string): Promise<void> =>
+    ipcRenderer.invoke(IPC.REVOKE_CERT_EXCEPTION, origin),
 };
 
 contextBridge.exposeInMainWorld('arcSidebar', api);

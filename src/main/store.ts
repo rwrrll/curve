@@ -29,6 +29,7 @@ interface RawWorkspaceCandidate {
   arcMigratedAt?: unknown;
   arcSessionMigratedAt?: unknown;
   arcPromptDismissed?: unknown;
+  webAuthnEnabled?: unknown;
 }
 
 function normalizeWorkspaceState(raw: unknown): WorkspaceState | null {
@@ -123,6 +124,9 @@ function normalizeWorkspaceState(raw: unknown): WorkspaceState | null {
   }
   if (typeof candidate.arcPromptDismissed === 'boolean') {
     state.arcPromptDismissed = candidate.arcPromptDismissed;
+  }
+  if (typeof candidate.webAuthnEnabled === 'boolean') {
+    state.webAuthnEnabled = candidate.webAuthnEnabled;
   }
 
   return state;

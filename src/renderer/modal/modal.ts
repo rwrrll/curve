@@ -1,4 +1,4 @@
-import type { ModalBridge, ModalOpenPayload } from '../../shared/types';
+import type { ModalBridge, ModalOpenPayload, ModalResult } from '../../shared/types';
 import { installTooltips, setTooltip } from '../shared/tooltips';
 
 declare global {
@@ -13,7 +13,13 @@ const modalClose = document.getElementById('modal-close') as HTMLButtonElement;
 const modalBody = document.getElementById('modal-body') as HTMLDivElement;
 
 function cancel(): void {
+  modalBody.replaceChildren();
   void window.arcModal.cancel();
+}
+
+function submitModal(result: ModalResult): void {
+  modalBody.replaceChildren();
+  void window.arcModal.submit(result);
 }
 
 function createFooter(submitLabel: string): HTMLDivElement {
@@ -328,6 +334,242 @@ function renderModal(payload: ModalOpenPayload): void {
 
     modalBody.appendChild(form);
     window.requestAnimationFrame(() => reloadBtn.focus());
+    return;
+  }
+
+  if (payload.kind === 'webauthn-account') {
+    modalTitle.textContent = 'Choose a Passkey';
+
+    const context = document.createElement('div');
+    context.className = 'modal-auth-context';
+
+    const rpRow = document.createElement('div');
+    rpRow.className = 'modal-auth-origin';
+    const prefix = document.createElement('span');
+    prefix.className = 'modal-auth-prefix';
+    prefix.textContent = 'Sign in to\u00a0';
+    const domain = document.createElement('span');
+    domain.className = 'modal-auth-domain';
+    domain.textContent = payload.relyingPartyId || 'this site';
+    rpRow.append(prefix, domain);
+    context.appendChild(rpRow);
+
+    const list = document.createElement('div');
+    list.className = 'modal-webauthn-list';
+    list.setAttribute('role', 'listbox');
+
+    let firstBtn: HTMLButtonElement | null = null;
+    for (const account of payload.accounts) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'modal-webauthn-account-btn';
+      btn.dataset.credentialId = account.credentialId;
+
+      const primary = document.createElement('span');
+      primary.className = 'modal-webauthn-primary';
+      primary.textContent = account.primaryLabel;
+      btn.appendChild(primary);
+
+      if (account.secondaryLabel) {
+        const secondary = document.createElement('span');
+        secondary.className = 'modal-webauthn-secondary';
+        secondary.textContent = account.secondaryLabel;
+        btn.appendChild(secondary);
+      }
+
+      btn.addEventListener('click', () => {
+        submitModal({
+          kind: 'webauthn-account',
+          credentialId: account.credentialId,
+        });
+      });
+
+      if (!firstBtn) firstBtn = btn;
+      list.appendChild(btn);
+    }
+
+    const footer = document.createElement('div');
+    footer.className = 'modal-footer';
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.className = 'modal-btn';
+    cancelBtn.id = 'btn-webauthn-account-cancel';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.addEventListener('click', cancel);
+    footer.appendChild(cancelBtn);
+
+    form.append(context, list, footer);
+    modalBody.appendChild(form);
+    window.requestAnimationFrame(() => (firstBtn ?? cancelBtn).focus());
+    return;
+  }
+
+  if (payload.kind === 'webauthn-pending') {
+    modalTitle.textContent =
+      payload.operation === 'create' ? 'Passkey or Security Key' : 'Verify with Security Key';
+
+    const context = document.createElement('div');
+    context.className = 'modal-auth-context';
+
+    const statusRow = document.createElement('div');
+    statusRow.className = 'modal-webauthn-status-row';
+    const dot = document.createElement('span');
+    dot.className = 'modal-webauthn-pulse';
+    const originText = document.createElement('span');
+    originText.className = 'modal-auth-domain';
+    originText.textContent = payload.host;
+    statusRow.append(dot, originText);
+    context.appendChild(statusRow);
+
+    const copy = document.createElement('div');
+    copy.className = 'modal-prompt-copy';
+
+    const question = document.createElement('p');
+    question.className = 'modal-prompt-question';
+    question.textContent = 'Waiting for a security key or passkey…';
+
+    const detail = document.createElement('p');
+    detail.className = 'modal-prompt-detail';
+    detail.textContent =
+      payload.platform === 'darwin'
+        ? 'Touch your USB security key to continue, or cancel to use another verification method (such as 1Password or Google Prompt).'
+        : 'Touch your USB security key (such as a YubiKey) to continue, or cancel to use another method. Security keys requiring a FIDO2 PIN are not supported yet.';
+
+    copy.append(question, detail);
+
+    const footer = document.createElement('div');
+    footer.className = 'modal-footer';
+
+    const disableBtn = document.createElement('button');
+    disableBtn.type = 'button';
+    disableBtn.className = 'modal-btn';
+    disableBtn.id = 'btn-webauthn-disable';
+    disableBtn.textContent = 'Skip passkeys';
+    setTooltip(
+      disableBtn,
+      'Disable passkey prompts on this device (re-enable anytime in View → Allow Passkeys & Security Keys)',
+    );
+    disableBtn.addEventListener('click', () => {
+      submitModal({ kind: 'webauthn-pending', action: 'disable' });
+    });
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'submit';
+    cancelBtn.className = 'modal-btn primary';
+    cancelBtn.id = 'btn-webauthn-cancel';
+    cancelBtn.textContent = 'Cancel';
+
+    footer.append(disableBtn, cancelBtn);
+    form.append(context, copy, footer);
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      submitModal({ kind: 'webauthn-pending', action: 'cancel' });
+    });
+
+    modalBody.appendChild(form);
+    window.requestAnimationFrame(() => cancelBtn.focus());
+    return;
+  }
+
+  if (payload.kind === 'certificate-error') {
+    modalTitle.textContent = 'Connection Not Private';
+
+    const context = document.createElement('div');
+    context.className = 'modal-auth-context modal-cert-context';
+
+    const originRow = document.createElement('div');
+    originRow.className = 'modal-auth-origin';
+    const prefix = document.createElement('span');
+    prefix.className = 'modal-auth-prefix';
+    prefix.textContent = `${payload.protocol}//`;
+    originRow.appendChild(prefix);
+
+    if (payload.subdomain) {
+      const subSpan = document.createElement('span');
+      subSpan.className = 'modal-auth-sub';
+      subSpan.textContent = payload.subdomain;
+      originRow.appendChild(subSpan);
+    }
+
+    const domainSpan = document.createElement('span');
+    domainSpan.className = 'modal-auth-domain';
+    domainSpan.textContent = payload.domain;
+    originRow.appendChild(domainSpan);
+    context.appendChild(originRow);
+
+    const errTitle = document.createElement('div');
+    errTitle.className = 'modal-cert-error-title';
+    errTitle.textContent = payload.errorTitle;
+    context.appendChild(errTitle);
+
+    const errSummary = document.createElement('div');
+    errSummary.className = 'modal-cert-error-summary';
+    errSummary.textContent = payload.errorSummary;
+    context.appendChild(errSummary);
+
+    const details = document.createElement('details');
+    details.className = 'modal-cert-details';
+
+    const detailsSummary = document.createElement('summary');
+    detailsSummary.className = 'modal-cert-details-toggle';
+    detailsSummary.textContent = 'Certificate Details';
+    details.appendChild(detailsSummary);
+
+    const metaList = document.createElement('dl');
+    metaList.className = 'modal-cert-meta';
+
+    const addMetaRow = (labelText: string, valueText: string, mono = false): void => {
+      const dt = document.createElement('dt');
+      dt.textContent = labelText;
+      const dd = document.createElement('dd');
+      if (mono) dd.className = 'is-mono';
+      dd.textContent = valueText;
+      metaList.append(dt, dd);
+    };
+
+    addMetaRow('Error', payload.errorCode, true);
+    addMetaRow(
+      'Subject',
+      payload.isSelfSigned ? `${payload.subject} (self-signed)` : payload.subject,
+    );
+    addMetaRow('Issuer', payload.issuer);
+    addMetaRow('Validity', `${payload.validFrom} – ${payload.validTo}`);
+    addMetaRow('Fingerprint', payload.fingerprint, true);
+
+    details.appendChild(metaList);
+
+    const scopeNote = document.createElement('p');
+    scopeNote.className = 'modal-prompt-detail';
+    scopeNote.textContent =
+      'Only continue if you trust this network and device. Accepting trusts this exact certificate for this host for the current session only.';
+
+    const footer = document.createElement('div');
+    footer.className = 'modal-footer';
+
+    const proceedBtn = document.createElement('button');
+    proceedBtn.type = 'button';
+    proceedBtn.className = 'modal-btn danger';
+    proceedBtn.id = 'btn-cert-proceed';
+    proceedBtn.textContent = 'Proceed Anyway';
+    proceedBtn.addEventListener('click', () => {
+      submitModal({ kind: 'certificate-error', action: 'proceed' });
+    });
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'submit';
+    cancelBtn.className = 'modal-btn primary';
+    cancelBtn.id = 'btn-cert-cancel';
+    cancelBtn.textContent = 'Go Back';
+
+    footer.append(proceedBtn, cancelBtn);
+    form.append(context, details, scopeNote, footer);
+    form.addEventListener('submit', (ev) => {
+      ev.preventDefault();
+      cancel();
+    });
+
+    modalBody.appendChild(form);
+    window.requestAnimationFrame(() => cancelBtn.focus());
     return;
   }
 

@@ -465,6 +465,16 @@ export class ViewManager {
     }
   }
 
+  broadcastWebAuthnConfig(enabled: boolean): void {
+    for (const [tabId, kind] of this.viewKind) {
+      if (kind !== 'web') continue;
+      const wc = this.getLiveWebContents(tabId);
+      if (wc) {
+        wc.send(IPC.TAB_WEBAUTHN_CONFIG, { enabled });
+      }
+    }
+  }
+
   focusHistoryView(tabId: string): void {
     if (this.viewKind.get(tabId) !== 'history' || !this.historyPage) return;
     const wc = this.getLiveWebContents(tabId);

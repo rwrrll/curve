@@ -29,6 +29,11 @@ import {
   type HistoryClearRange,
   type HistorySearchParams,
 } from '../shared/history';
+import {
+  CertificateExceptionStore,
+  formatCertificateErrorPrompt,
+  normalizeCertificateTarget,
+} from '../shared/cert-errors';
 import { formatHttpAuthPrompt } from '../shared/http-auth';
 import {
   countWorkspaceTabs,
@@ -95,6 +100,16 @@ import { installSessionPermissionHandlers, type PermissionController } from './p
 import { WorkspaceStore } from './store';
 import { checkForUpdates, initAutoUpdater } from './updater';
 import { ViewManager, type ShortcutEvent, type ViewLayout } from './view-manager';
+import {
+  formatWebAuthnAccountOptions,
+  formatWebAuthnHost,
+  isValidWebAuthnRequestId,
+  isWebAuthnEnabled,
+  isWebAuthnOperation,
+  sanitizeWebAuthnText,
+  validateSelectedCredentialId,
+  type WebAuthnOperation,
+} from '../shared/webauthn';
 
 const FRAME_INSET = 8;
 const DEFAULT_NEW_TAB_URL = 'https://www.google.com';
@@ -102,6 +117,18 @@ const DEFAULT_NEW_TAB_TITLE = 'Google';
 const MIN_SIDEBAR_WIDTH = 180;
 const MAX_SIDEBAR_WIDTH = 440;
 const FALLBACK_BG = '#13151a';
+const WEBAUTHN_PENDING_MODAL_DELAY_MS = 300;
+
+interface PendingWebAuthnState {
+  requestId: string;
+  webContentsId: number;
+  operation: WebAuthnOperation;
+  host: string;
+  delayTimer: ReturnType<typeof setTimeout> | null;
+  modalOpen: boolean;
+  suppressed: boolean;
+  cleanupListeners: () => void;
+}
 
 interface WindowContext {
   id: number;
@@ -120,11 +147,13 @@ interface WindowContext {
   downloadsOverlay: DownloadsOverlayController;
   downloadManager: DownloadManager;
   permissionController: PermissionController;
+  certExceptions: CertificateExceptionStore;
   closedTabs: ClosedTabEntry[];
   tabHistory: TabActivationHistory;
   lastVisitByTabId: Map<string, { visitId: number; url: string }>;
   pendingModalResolve: ((result: ModalResult | null) => void) | null;
   activeModalKind: ModalOpenPayload['kind'] | null;
+  pendingWebAuthn: PendingWebAuthnState | null;
   lastFindQuery: string;
   findTabId: string | null;
   toastSeq: number;
@@ -138,6 +167,7 @@ let normalState: WorkspaceState | null = null;
 let normalWindowCtx: WindowContext | null = null;
 let historyStore: HistoryStore | null = null;
 let defaultPermissionController: PermissionController | null = null;
+let defaultCertExceptions: CertificateExceptionStore | null = null;
 let defaultDownloadManager: DownloadManager | null = null;
 
 const windows = new Map<number, WindowContext>();
@@ -145,6 +175,8 @@ let lastFocusedWindowId: number | null = null;
 let privateWindowSeq = 0;
 
 let loginPromptQueue: Promise<void> = Promise.resolve();
+let certPromptQueue: Promise<void> = Promise.resolve();
+const webAuthnHandledSessions = new WeakSet<Session>();
 const pendingExternalUrls: string[] = [];
 let ipcRegistered = false;
 let isQuitting = false;
@@ -275,6 +307,162 @@ function openOverlayModal(
   });
 }
 
+function getGlobalWebAuthnEnabled(): boolean {
+  return isWebAuthnEnabled(normalState);
+}
+
+function clearPendingWebAuthn(
+  ctx: WindowContext,
+  options: { sendCancel?: boolean; dismissModal?: boolean } = {},
+): boolean {
+  const pending = ctx.pendingWebAuthn;
+  if (!pending) return false;
+  ctx.pendingWebAuthn = null;
+
+  if (pending.delayTimer !== null) {
+    clearTimeout(pending.delayTimer);
+    pending.delayTimer = null;
+  }
+  pending.cleanupListeners();
+
+  const wasModalOpen = pending.modalOpen;
+  if (options.dismissModal && ctx.activeModalKind === 'webauthn-pending' && ctx.modalOverlay.isOpen()) {
+    pending.suppressed = true;
+    dismissActiveModal(ctx);
+  }
+
+  if (options.sendCancel) {
+    const wc = webContents.fromId(pending.webContentsId);
+    if (wc && !wc.isDestroyed()) {
+      wc.send(IPC.TAB_WEBAUTHN_CANCEL, { requestId: pending.requestId });
+    }
+  }
+
+  return wasModalOpen;
+}
+
+function setGlobalWebAuthnEnabled(enabled: boolean, toastCtx?: WindowContext | null): void {
+  if (normalState) {
+    const nextNormalState: WorkspaceState = { ...normalState, webAuthnEnabled: enabled };
+    normalState = nextNormalState;
+    if (normalWindowCtx && !normalWindowCtx.win.isDestroyed()) {
+      setWindowState(normalWindowCtx, nextNormalState);
+      broadcastState(normalWindowCtx);
+    } else {
+      store?.saveDebounced(nextNormalState);
+      syncApplicationMenu();
+    }
+  }
+
+  for (const ctx of windows.values()) {
+    if (ctx.win.isDestroyed()) continue;
+    ctx.viewManager.broadcastWebAuthnConfig(enabled);
+    if (!enabled) {
+      clearPendingWebAuthn(ctx, { sendCancel: true, dismissModal: true });
+    }
+  }
+
+  syncApplicationMenu();
+  showToast(
+    toastCtx ?? getFocusedWindowContext(),
+    enabled
+      ? 'Passkeys & security keys enabled'
+      : 'Passkeys & security keys skipped (re-enable in View menu)',
+  );
+}
+
+function installSessionWebAuthnHandlers(ses: Session): void {
+  if (webAuthnHandledSessions.has(ses)) return;
+  webAuthnHandledSessions.add(ses);
+
+  ses.on('select-webauthn-account', (_event, details, callback) => {
+    let settled = false;
+    const finish = (credentialId?: string): void => {
+      if (settled) return;
+      settled = true;
+      if (credentialId) {
+        callback(credentialId);
+      } else {
+        callback();
+      }
+    };
+
+    if (!getGlobalWebAuthnEnabled()) {
+      finish();
+      return;
+    }
+
+    const senderContents = details.frame ? webContents.fromFrame(details.frame) : undefined;
+    const ownerCtx = senderContents ? findWindowContextByTabWebContents(senderContents.id) : null;
+    if (
+      !ownerCtx ||
+      ownerCtx.win.isDestroyed() ||
+      !senderContents ||
+      senderContents.isDestroyed() ||
+      !ownerCtx.viewManager.isActiveTabWebContents(senderContents.id)
+    ) {
+      finish();
+      return;
+    }
+
+    const accounts = formatWebAuthnAccountOptions(details.accounts ?? []);
+    if (accounts.length === 0) {
+      finish();
+      return;
+    }
+
+    // Account selection supersedes any pending "waiting for key" overlay without cancelling the ceremony
+    if (ownerCtx.pendingWebAuthn) {
+      if (ownerCtx.pendingWebAuthn.delayTimer !== null) {
+        clearTimeout(ownerCtx.pendingWebAuthn.delayTimer);
+        ownerCtx.pendingWebAuthn.delayTimer = null;
+      }
+      if (ownerCtx.activeModalKind === 'webauthn-pending' && ownerCtx.modalOverlay.isOpen()) {
+        ownerCtx.pendingWebAuthn.suppressed = true;
+        ownerCtx.pendingWebAuthn.modalOpen = false;
+        dismissActiveModal(ownerCtx);
+      }
+    }
+
+    const relyingPartyId =
+      sanitizeWebAuthnText(details.relyingPartyId, 120) ||
+      formatWebAuthnHost(senderContents.getURL());
+
+    const onDestroyed = () => {
+      if (ownerCtx.activeModalKind === 'webauthn-account' && ownerCtx.modalOverlay.isOpen()) {
+        dismissActiveModal(ownerCtx);
+      }
+      finish();
+    };
+    senderContents.once('destroyed', onDestroyed);
+
+    void openOverlayModal(ownerCtx, {
+      kind: 'webauthn-account',
+      relyingPartyId,
+      accounts,
+    })
+      .then((result) => {
+        if (result && result.kind === 'webauthn-account') {
+          const validId = validateSelectedCredentialId(result.credentialId, accounts);
+          finish(validId ?? undefined);
+        } else {
+          finish();
+        }
+      })
+      .catch(() => {
+        finish();
+      })
+      .finally(() => {
+        if (!senderContents.isDestroyed()) {
+          senderContents.removeListener('destroyed', onDestroyed);
+        }
+        if (!ownerCtx.win.isDestroyed()) {
+          ownerCtx.viewManager.focusActiveView();
+        }
+      });
+  });
+}
+
 function scheduleRuntimeBroadcast(ctx: WindowContext): void {
   if (ctx.runtimeBroadcastTimer !== null) return;
   ctx.runtimeBroadcastTimer = setTimeout(() => {
@@ -286,6 +474,7 @@ function scheduleRuntimeBroadcast(ctx: WindowContext): void {
 
 function buildSnapshot(ctx: WindowContext): AppSnapshot {
   const sitePermissions = ctx.permissionController.store.getAllPermissionsByOrigin();
+  const certificateExceptions = ctx.certExceptions.getAllByOrigin();
   return {
     workspace: ctx.state,
     runtime: ctx.viewManager.getRuntimeMap(),
@@ -300,6 +489,7 @@ function buildSnapshot(ctx: WindowContext): AppSnapshot {
         }
       : {}),
     ...(Object.keys(sitePermissions).length > 0 ? { sitePermissions } : {}),
+    ...(Object.keys(certificateExceptions).length > 0 ? { certificateExceptions } : {}),
   };
 }
 
@@ -352,7 +542,15 @@ function syncWindowTitle(ctx: WindowContext): void {
 
 function syncActiveView(ctx: WindowContext): void {
   ctx.linkPreview.hide();
-  if (ctx.activeModalKind === 'http-auth' && ctx.modalOverlay.isOpen()) {
+  if (ctx.pendingWebAuthn) {
+    clearPendingWebAuthn(ctx, { sendCancel: true, dismissModal: true });
+  }
+  if (
+    (ctx.activeModalKind === 'http-auth' ||
+      ctx.activeModalKind === 'webauthn-account' ||
+      ctx.activeModalKind === 'certificate-error') &&
+    ctx.modalOverlay.isOpen()
+  ) {
     dismissActiveModal(ctx);
   }
   if (ctx.commandBar.isOpen()) {
@@ -536,6 +734,7 @@ function buildMenuSnapshot(ws: WorkspaceState): MenuWorkspaceSnapshot {
         id: tab.id,
         title: ops.getTabDisplayTitle(tab),
       })),
+    webAuthnEnabled: getGlobalWebAuthnEnabled(),
   };
 }
 
@@ -809,6 +1008,7 @@ async function resetPrivateSession(ctx: WindowContext): Promise<void> {
   const nextSession = session.fromPartition(createPrivatePartitionName());
 
   ctx.tabSession = nextSession;
+  ctx.certExceptions = new CertificateExceptionStore();
   ctx.permissionController = installSessionPermissionHandlers(
     nextSession,
     () => ctx.win,
@@ -1646,6 +1846,45 @@ function registerIpcHandlers(): void {
     },
   );
 
+  ipcMain.handle(
+    IPC.REVOKE_CERT_EXCEPTION,
+    async (event, rawOrigin: string): Promise<void> => {
+      const ctx = getWindowContextForEvent(event);
+      if (!ctx) return;
+      const target = normalizeCertificateTarget(rawOrigin);
+      if (!target) return;
+
+      const removed = ctx.certExceptions.revokeOrigin(target.origin);
+      if (!removed) return;
+
+      try {
+        await ctx.tabSession.closeAllConnections();
+      } catch {
+        // Ignore connection-close errors
+      }
+
+      sendSnapshot(ctx);
+
+      let reloadedActive = false;
+      if (ctx.state.activeTabId) {
+        const activeRuntime = ctx.viewManager.getRuntimeMap()[ctx.state.activeTabId];
+        const activeTarget = normalizeCertificateTarget(activeRuntime?.currentUrl);
+        if (activeTarget && activeTarget.origin === target.origin) {
+          ctx.viewManager.reload(ctx.state.activeTabId);
+          reloadedActive = true;
+        }
+      }
+
+      const host = new URL(target.origin).host;
+      showToast(
+        ctx,
+        reloadedActive
+          ? `Revoked certificate exception for ${host} (reloaded tab)`
+          : `Revoked certificate exception for ${host}`,
+      );
+    },
+  );
+
   ipcMain.handle(IPC.HISTORY_GET_INIT, (): HistoryOpenPayload => {
     return getHistoryOpenPayload();
   });
@@ -1725,6 +1964,124 @@ function registerIpcHandlers(): void {
     if (direction !== 'back' && direction !== 'forward') return;
     const ctx = findWindowContextByTabWebContents(event.sender.id);
     ctx?.viewManager.navigateHistoryForActiveSender(event.sender, direction);
+  });
+
+  ipcMain.on(IPC.TAB_WEBAUTHN_GET_CONFIG, (event): void => {
+    event.returnValue = { enabled: getGlobalWebAuthnEnabled() };
+  });
+
+  ipcMain.on(
+    IPC.TAB_WEBAUTHN_START,
+    (event, payload: { requestId?: unknown; operation?: unknown } | undefined): void => {
+      if (event.senderFrame !== event.sender.mainFrame) return;
+      if (
+        !payload ||
+        !isValidWebAuthnRequestId(payload.requestId) ||
+        !isWebAuthnOperation(payload.operation)
+      ) {
+        return;
+      }
+
+      const requestId = payload.requestId;
+      const operation = payload.operation;
+      const sender = event.sender;
+      const ctx = findWindowContextByTabWebContents(sender.id);
+      if (!ctx || ctx.win.isDestroyed() || !ctx.viewManager.isActiveTabWebContents(sender.id)) {
+        return;
+      }
+
+      if (!getGlobalWebAuthnEnabled()) {
+        if (!sender.isDestroyed()) {
+          sender.send(IPC.TAB_WEBAUTHN_CANCEL, { requestId });
+        }
+        return;
+      }
+
+      clearPendingWebAuthn(ctx, { sendCancel: false, dismissModal: true });
+
+      const host = formatWebAuthnHost(sender.getURL());
+      const onAbandon = () => {
+        if (ctx.pendingWebAuthn?.requestId === requestId) {
+          clearPendingWebAuthn(ctx, { sendCancel: false, dismissModal: true });
+        }
+      };
+      sender.once('destroyed', onAbandon);
+      sender.once('did-navigate', onAbandon);
+
+      const pending: PendingWebAuthnState = {
+        requestId,
+        webContentsId: sender.id,
+        operation,
+        host,
+        delayTimer: null,
+        modalOpen: false,
+        suppressed: false,
+        cleanupListeners: () => {
+          if (!sender.isDestroyed()) {
+            sender.removeListener('destroyed', onAbandon);
+            sender.removeListener('did-navigate', onAbandon);
+          }
+        },
+      };
+
+      pending.delayTimer = setTimeout(() => {
+        pending.delayTimer = null;
+        if (
+          ctx.pendingWebAuthn !== pending ||
+          ctx.win.isDestroyed() ||
+          sender.isDestroyed() ||
+          !ctx.viewManager.isActiveTabWebContents(sender.id) ||
+          ctx.modalOverlay.isOpen()
+        ) {
+          return;
+        }
+
+        pending.modalOpen = true;
+        void openOverlayModal(ctx, {
+          kind: 'webauthn-pending',
+          host: pending.host,
+          operation: pending.operation,
+          platform: process.platform,
+        }).then((result) => {
+          pending.modalOpen = false;
+          if (pending.suppressed) return;
+
+          if (ctx.pendingWebAuthn === pending) {
+            ctx.pendingWebAuthn = null;
+            pending.cleanupListeners();
+          }
+
+          if (result && result.kind === 'webauthn-pending' && result.action === 'disable') {
+            setGlobalWebAuthnEnabled(false, ctx);
+          }
+          if (!sender.isDestroyed()) {
+            sender.send(IPC.TAB_WEBAUTHN_CANCEL, { requestId: pending.requestId });
+          }
+          if (!ctx.win.isDestroyed()) {
+            ctx.viewManager.focusActiveView();
+          }
+        });
+      }, WEBAUTHN_PENDING_MODAL_DELAY_MS);
+
+      ctx.pendingWebAuthn = pending;
+    },
+  );
+
+  ipcMain.on(IPC.TAB_WEBAUTHN_END, (event, payload: { requestId?: unknown } | undefined): void => {
+    if (event.senderFrame !== event.sender.mainFrame) return;
+    if (!payload || !isValidWebAuthnRequestId(payload.requestId)) return;
+    const ctx = findWindowContextByTabWebContents(event.sender.id);
+    if (!ctx || !ctx.pendingWebAuthn) return;
+    if (
+      ctx.pendingWebAuthn.requestId !== payload.requestId ||
+      ctx.pendingWebAuthn.webContentsId !== event.sender.id
+    ) {
+      return;
+    }
+    const wasModalOpen = clearPendingWebAuthn(ctx, { sendCancel: false, dismissModal: true });
+    if (wasModalOpen && !ctx.win.isDestroyed()) {
+      ctx.viewManager.focusActiveView();
+    }
   });
 
   ipcMain.handle(IPC.CMDBAR_ACTION, (event, action: CommandBarAction): void => {
@@ -1826,13 +2183,21 @@ function createBrowserWindowContext(options: {
   tabSession: Session;
   uiSession?: Session;
   permissionController: PermissionController;
+  certExceptions: CertificateExceptionStore;
   downloadManager?: DownloadManager;
   privateLabel?: string;
   autoMigratedSummary?: ArcMigrationSummary | null;
   cascadeFrom?: BrowserWindow | null;
 }): WindowContext {
-  const { isPrivate, initialState, tabSession, uiSession, permissionController, privateLabel } =
-    options;
+  const {
+    isPrivate,
+    initialState,
+    tabSession,
+    uiSession,
+    permissionController,
+    certExceptions,
+    privateLabel,
+  } = options;
   const activeSpaceId = initialState.activeSpaceId;
   const backgroundColor =
     (!isPrivate ? currentSystemTheme?.background : undefined) ??
@@ -2032,11 +2397,13 @@ function createBrowserWindowContext(options: {
     downloadsOverlay,
     downloadManager,
     permissionController,
+    certExceptions,
     closedTabs: [],
     tabHistory: new TabActivationHistory(),
     lastVisitByTabId: new Map(),
     pendingModalResolve: null,
     activeModalKind: null,
+    pendingWebAuthn: null,
     lastFindQuery: '',
     findTabId: null,
     toastSeq: 0,
@@ -2155,6 +2522,7 @@ function createBrowserWindowContext(options: {
       ctx.pendingModalResolve(null);
       ctx.pendingModalResolve = null;
     }
+    clearPendingWebAuthn(ctx, { sendCancel: false, dismissModal: false });
     ctx.commandBar.destroy();
     ctx.findBar.destroy();
     ctx.linkPreview.destroy();
@@ -2217,11 +2585,18 @@ function ensureNormalWindow(autoMigratedSummary: ArcMigrationSummary | null = nu
     defaultDownloadManager.attach();
   }
 
+  if (!defaultCertExceptions) {
+    defaultCertExceptions = new CertificateExceptionStore();
+  }
+
+  installSessionWebAuthnHandlers(session.defaultSession);
+
   return createBrowserWindowContext({
     isPrivate: false,
     initialState: normalState,
     tabSession: session.defaultSession,
     permissionController: defaultPermissionController,
+    certExceptions: defaultCertExceptions,
     downloadManager: defaultDownloadManager,
     autoMigratedSummary,
   });
@@ -2251,6 +2626,7 @@ function createPrivateWindow(): WindowContext {
       }
     },
   );
+  installSessionWebAuthnHandlers(privateSession);
   const focusedWin = BrowserWindow.getFocusedWindow() ?? normalWindowCtx?.win ?? null;
 
   const ctx = createBrowserWindowContext({
@@ -2259,6 +2635,7 @@ function createPrivateWindow(): WindowContext {
     tabSession: privateSession,
     uiSession: privateUiSession,
     permissionController: permController,
+    certExceptions: new CertificateExceptionStore(),
     privateLabel: label,
     cascadeFrom: focusedWin,
   });
@@ -2317,6 +2694,116 @@ function bootstrap(): void {
     event.preventDefault();
     openExternalUrlInTab(url);
   });
+
+  app.on(
+    'certificate-error',
+    (event, senderContents, url, error, certificate, callback, isMainFrame) => {
+      event.preventDefault();
+
+      let settled = false;
+      const finish = (isTrusted: boolean): void => {
+        if (settled) return;
+        settled = true;
+        callback(isTrusted);
+      };
+
+      const ownerCtx = senderContents
+        ? findWindowContextByTabWebContents(senderContents.id)
+        : null;
+
+      if (!ownerCtx || ownerCtx.win.isDestroyed()) {
+        finish(false);
+        return;
+      }
+
+      if (ownerCtx.certExceptions.isAllowed(url, certificate.fingerprint)) {
+        finish(true);
+        return;
+      }
+
+      // Only prompt for main-frame navigations in the active tab so background tabs
+      // and third-party subresources/iframes cannot spoof or hijack modal prompts.
+      if (
+        !isMainFrame ||
+        !senderContents ||
+        !ownerCtx.viewManager.isActiveTabWebContents(senderContents.id)
+      ) {
+        finish(false);
+        return;
+      }
+
+      const promptInfo = formatCertificateErrorPrompt({
+        url,
+        error,
+        certificate,
+      });
+
+      certPromptQueue = certPromptQueue
+        .catch(() => {})
+        .then(async () => {
+          if (
+            settled ||
+            senderContents.isDestroyed() ||
+            ownerCtx.win.isDestroyed() ||
+            !ownerCtx.viewManager.isActiveTabWebContents(senderContents.id)
+          ) {
+            finish(false);
+            return;
+          }
+
+          if (ownerCtx.certExceptions.isAllowed(url, certificate.fingerprint)) {
+            finish(true);
+            return;
+          }
+
+          const onDestroyed = () => {
+            if (
+              ownerCtx.activeModalKind === 'certificate-error' &&
+              ownerCtx.modalOverlay.isOpen()
+            ) {
+              dismissActiveModal(ownerCtx);
+            }
+            finish(false);
+          };
+          senderContents.once('destroyed', onDestroyed);
+
+          try {
+            const result = await openOverlayModal(ownerCtx, {
+              kind: 'certificate-error',
+              ...promptInfo,
+            });
+            if (
+              result &&
+              result.kind === 'certificate-error' &&
+              result.action === 'proceed' &&
+              !ownerCtx.win.isDestroyed()
+            ) {
+              const saved = ownerCtx.certExceptions.allow(url, {
+                fingerprint: certificate.fingerprint,
+                errorCode: promptInfo.errorCode,
+                subject: promptInfo.subject,
+                issuer: promptInfo.issuer,
+              });
+              if (saved) {
+                sendSnapshot(ownerCtx);
+                finish(true);
+              } else {
+                finish(false);
+              }
+            } else {
+              finish(false);
+            }
+          } finally {
+            if (!senderContents.isDestroyed()) {
+              senderContents.removeListener('destroyed', onDestroyed);
+            }
+            if (!ownerCtx.win.isDestroyed()) {
+              ownerCtx.viewManager.focusActiveView();
+            }
+          }
+        });
+    },
+  );
 
   app.on('login', (event, senderContents, details, authInfo, callback) => {
     event.preventDefault();
@@ -2431,6 +2918,7 @@ function bootstrap(): void {
       store.saveSync(normalState);
     }
     for (const ctx of Array.from(windows.values())) {
+      clearPendingWebAuthn(ctx, { sendCancel: false, dismissModal: false });
       ctx.commandBar.destroy();
       ctx.findBar.destroy();
       ctx.linkPreview.destroy();
@@ -2496,6 +2984,9 @@ function bootstrap(): void {
       },
       openHistory: () => {
         openHistoryTab();
+      },
+      toggleWebAuthnEnabled: (enabled) => {
+        setGlobalWebAuthnEnabled(enabled, getFocusedWindowContext());
       },
       closeCurrentTab: (forceDelete) => {
         const ctx = getFocusedWindowContext();

@@ -1,3 +1,4 @@
+import type { CertificateErrorPromptInfo, CertificateExceptionEntry } from './cert-errors';
 import type { DownloadRecord } from './downloads';
 import type {
   HistoryClearRange,
@@ -6,6 +7,7 @@ import type {
   HistorySuggestion,
 } from './history';
 import type { SitePermissionEntry } from './permissions';
+import type { WebAuthnAccountOption, WebAuthnOperation } from './webauthn';
 
 export interface SpaceTheme {
   /** Primary accent/mid-tone hex color, e.g. "#6cb9d9" */
@@ -82,6 +84,8 @@ export interface WorkspaceState {
   arcSessionMigratedAt?: number;
   /** User chose "Don't Ask Again" on the Arc migration auto-detect prompt */
   arcPromptDismissed?: boolean;
+  /** Whether WebAuthn passkeys & security keys are enabled (defaults to true) */
+  webAuthnEnabled?: boolean;
 }
 
 /** Live runtime state per loaded Chromium WebContentsView (never persisted directly except title/url/favicon) */
@@ -122,6 +126,7 @@ export interface AppSnapshot {
   systemTheme?: SystemTheme;
   privateSession?: PrivateSessionInfo;
   sitePermissions?: Record<string, SitePermissionEntry[]>;
+  certificateExceptions?: Record<string, CertificateExceptionEntry>;
   toast?: { id: number; message: string };
 }
 
@@ -267,11 +272,17 @@ export const IPC = {
   NEW_PRIVATE_WINDOW: 'arc:new-private-window',
   PRIVATE_NEW_SESSION: 'arc:private-new-session',
 
-  // Site Permissions <-> Main
+  // Site Permissions & Certificate Exceptions <-> Main
   REVOKE_SITE_PERMISSION: 'arc:revoke-site-permission',
+  REVOKE_CERT_EXCEPTION: 'arc:revoke-cert-exception',
 
   // Tab Preload -> Main
   TAB_SWIPE_NAV: 'arc:tab-swipe-nav',
+  TAB_WEBAUTHN_GET_CONFIG: 'arc:tab-webauthn-get-config',
+  TAB_WEBAUTHN_START: 'arc:tab-webauthn-start',
+  TAB_WEBAUTHN_END: 'arc:tab-webauthn-end',
+  TAB_WEBAUTHN_CANCEL: 'arc:tab-webauthn-cancel',
+  TAB_WEBAUTHN_CONFIG: 'arc:tab-webauthn-config',
 } as const;
 
 export interface NativeContextMenuItem {
@@ -316,7 +327,21 @@ export type ModalOpenPayload =
   | {
       kind: 'new-private-session';
       tabCount: number;
-    };
+    }
+  | {
+      kind: 'webauthn-account';
+      relyingPartyId: string;
+      accounts: WebAuthnAccountOption[];
+    }
+  | {
+      kind: 'webauthn-pending';
+      host: string;
+      operation: WebAuthnOperation;
+      platform: NodeJS.Platform;
+    }
+  | ({
+      kind: 'certificate-error';
+    } & CertificateErrorPromptInfo);
 
 export type ModalResult =
   | { kind: 'space'; action: 'save'; title: string; accentHex: string }
@@ -326,7 +351,10 @@ export type ModalResult =
   | { kind: 'tab-in-folder'; rawInput: string }
   | { kind: 'rename-tab'; title: string }
   | { kind: 'http-auth'; username: string; password: string }
-  | { kind: 'new-private-session'; action: 'reload' | 'close' };
+  | { kind: 'new-private-session'; action: 'reload' | 'close' }
+  | { kind: 'webauthn-account'; credentialId: string }
+  | { kind: 'webauthn-pending'; action: 'cancel' | 'disable' }
+  | { kind: 'certificate-error'; action: 'proceed' };
 
 export interface ModalBridge {
   onOpen(cb: (payload: ModalOpenPayload) => void): () => void;
@@ -396,6 +424,7 @@ export interface SidebarBridge {
   newPrivateWindow(): Promise<void>;
   resetPrivateSession(): Promise<void>;
   revokeSitePermission(origin: string, key?: string): Promise<void>;
+  revokeCertificateException(origin: string): Promise<void>;
 }
 
 export interface DownloadsBridge {
