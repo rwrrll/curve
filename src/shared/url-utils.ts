@@ -393,3 +393,65 @@ export function formatWindowTitle(
   if (host) return `${host} — ${appName}`;
   return appName;
 }
+
+/**
+ * Returns true if the URL targets a non-loopback local/LAN host (RFC 1918 IPv4,
+ * link-local IPv4/IPv6, ULA IPv6, or `.local` mDNS hostname) — the addresses
+ * governed by macOS Local Network privacy.
+ */
+export function isLocalNetworkUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl) return false;
+  try {
+    const parsed = new URL(rawUrl.trim());
+    if (parsed.protocol !== 'http:' && parsed.protocol !== 'https:') return false;
+    const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, '');
+    if (!host || host === 'localhost' || host === '127.0.0.1' || host === '::1') {
+      return false;
+    }
+    if (host.endsWith('.local')) return true;
+
+    const ipv4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(host);
+    if (ipv4) {
+      const a = Number(ipv4[1]);
+      const b = Number(ipv4[2]);
+      const c = Number(ipv4[3]);
+      const d = Number(ipv4[4]);
+      if ([a, b, c, d].some((n) => !Number.isInteger(n) || n < 0 || n > 255)) {
+        return false;
+      }
+      if (a === 10) return true;
+      if (a === 172 && b >= 16 && b <= 31) return true;
+      if (a === 192 && b === 168) return true;
+      if (a === 169 && b === 254) return true;
+      if (a === 100 && b >= 64 && b <= 127) return true;
+      return false;
+    }
+
+    if (host.startsWith('fe80:') || host.startsWith('fc') || host.startsWith('fd')) {
+      return true;
+    }
+    return false;
+  } catch {
+    return false;
+  }
+}
+
+export function formatLoadFailureToast(options: {
+  errorCode: number;
+  errorDescription: string;
+  url: string;
+  platform: NodeJS.Platform;
+}): string | null {
+  // Ignore ERR_ABORTED (-3) which occurs normally on redirects, superseded loads, or user cancel
+  if (options.errorCode === -3) return null;
+  const host = getDisplayHost(options.url) || options.url;
+  const desc = (options.errorDescription || `ERROR_${options.errorCode}`).trim();
+  if (
+    options.platform === 'darwin' &&
+    (options.errorCode === -109 || desc === 'ERR_ADDRESS_UNREACHABLE') &&
+    isLocalNetworkUrl(options.url)
+  ) {
+    return `Can't reach ${host} (${desc}) — allow Curve in macOS Privacy & Security → Local Network`;
+  }
+  return `Failed to load ${host} (${desc})`;
+}

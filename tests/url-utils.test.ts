@@ -4,10 +4,12 @@ import {
   DEFAULT_SEARCH_ENGINE,
   extractExternalUrlsFromArgv,
   formatDisplayUrl,
+  formatLoadFailureToast,
   formatWindowTitle,
   getConnectionSecurityState,
   getDisplayHost,
   isAllowedTabUrl,
+  isLocalNetworkUrl,
   getMonogram,
   getMonogramColor,
   resolveNavigationInput,
@@ -356,5 +358,50 @@ describe('splitDisplayUrlParts', () => {
       path: '/app',
     });
     assert.equal(splitDisplayUrlParts('about:blank'), null);
+  });
+});
+
+describe('isLocalNetworkUrl & formatLoadFailureToast', () => {
+  it('identifies LAN IPs and .local hostnames while excluding loopback and public domains', () => {
+    assert.equal(isLocalNetworkUrl('http://10.0.0.1/'), true);
+    assert.equal(isLocalNetworkUrl('https://192.168.1.1/login'), true);
+    assert.equal(isLocalNetworkUrl('http://172.16.0.5:8080/'), true);
+    assert.equal(isLocalNetworkUrl('http://169.254.1.1/'), true);
+    assert.equal(isLocalNetworkUrl('http://100.64.0.1/'), true);
+    assert.equal(isLocalNetworkUrl('https://udm.local/'), true);
+
+    assert.equal(isLocalNetworkUrl('http://127.0.0.1:3000/'), false);
+    assert.equal(isLocalNetworkUrl('http://localhost:3000/'), false);
+    assert.equal(isLocalNetworkUrl('https://example.com/'), false);
+    assert.equal(isLocalNetworkUrl('https://1.1.1.1/'), false);
+  });
+
+  it('adds macOS Local Network privacy hint for ERR_ADDRESS_UNREACHABLE on LAN hosts and ignores ERR_ABORTED', () => {
+    assert.equal(
+      formatLoadFailureToast({
+        errorCode: -3,
+        errorDescription: 'ERR_ABORTED',
+        url: 'https://10.0.0.1/',
+        platform: 'darwin',
+      }),
+      null,
+    );
+
+    const lanMsg = formatLoadFailureToast({
+      errorCode: -109,
+      errorDescription: 'ERR_ADDRESS_UNREACHABLE',
+      url: 'http://10.0.0.1/',
+      platform: 'darwin',
+    });
+    assert.ok(lanMsg?.includes('10.0.0.1'));
+    assert.ok(lanMsg?.includes('Local Network'));
+
+    const genericMsg = formatLoadFailureToast({
+      errorCode: -102,
+      errorDescription: 'ERR_CONNECTION_REFUSED',
+      url: 'http://10.0.0.1/',
+      platform: 'darwin',
+    });
+    assert.equal(genericMsg, 'Failed to load 10.0.0.1 (ERR_CONNECTION_REFUSED)');
   });
 });

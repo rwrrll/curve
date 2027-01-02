@@ -5,9 +5,19 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { patchMachOFileUuid } from './macho-uuid.mjs';
 
 const APP_NAME = 'Curve';
 const BUNDLE_ID = 'com.groovelogic.curve';
+const LOCAL_NETWORK_USAGE_DESCRIPTION =
+  'Curve needs access to your local network to connect to local routers, gateways, and development servers.';
+
+const HELPER_VARIANTS = [
+  { suffix: '', bundleId: `${BUNDLE_ID}.helper` },
+  { suffix: ' (GPU)', bundleId: `${BUNDLE_ID}.helper.GPU` },
+  { suffix: ' (Plugin)', bundleId: `${BUNDLE_ID}.helper.Plugin` },
+  { suffix: ' (Renderer)', bundleId: `${BUNDLE_ID}.helper.Renderer` },
+];
 
 const args = process.argv.slice(2);
 const INSTALL_TO_APPLICATIONS = args.includes('--install');
@@ -65,6 +75,41 @@ function plistSet(plistPath, key, value) {
     execFileSync('/usr/libexec/PlistBuddy', ['-c', `Set :${key} ${value}`, plistPath], { stdio: 'ignore' });
   } catch {
     execFileSync('/usr/libexec/PlistBuddy', ['-c', `Add :${key} string ${value}`, plistPath], { stdio: 'ignore' });
+  }
+}
+
+function rebrandHelperApps(bundlePath) {
+  const frameworksDir = path.join(bundlePath, 'Contents', 'Frameworks');
+  if (!fs.existsSync(frameworksDir)) return;
+
+  for (const variant of HELPER_VARIANTS) {
+    const oldHelperName = `Electron Helper${variant.suffix}`;
+    const newHelperName = `${APP_NAME} Helper${variant.suffix}`;
+    const oldHelperApp = path.join(frameworksDir, `${oldHelperName}.app`);
+    const newHelperApp = path.join(frameworksDir, `${newHelperName}.app`);
+
+    if (!fs.existsSync(oldHelperApp)) continue;
+    fs.renameSync(oldHelperApp, newHelperApp);
+
+    const oldExec = path.join(newHelperApp, 'Contents', 'MacOS', oldHelperName);
+    const newExec = path.join(newHelperApp, 'Contents', 'MacOS', newHelperName);
+    if (fs.existsSync(oldExec)) {
+      fs.renameSync(oldExec, newExec);
+    }
+
+    const helperPlist = path.join(newHelperApp, 'Contents', 'Info.plist');
+    if (fs.existsSync(helperPlist)) {
+      plistSet(helperPlist, 'CFBundleExecutable', `"${newHelperName}"`);
+      plistSet(helperPlist, 'CFBundleName', `"${newHelperName}"`);
+      plistSet(helperPlist, 'CFBundleDisplayName', `"${newHelperName}"`);
+      plistSet(helperPlist, 'CFBundleIdentifier', variant.bundleId);
+      plistSet(helperPlist, 'NSLocalNetworkUsageDescription', `"${LOCAL_NETWORK_USAGE_DESCRIPTION}"`);
+    }
+
+    if (fs.existsSync(newExec)) {
+      const { uuid } = patchMachOFileUuid(newExec, variant.bundleId);
+      console.log(`Rebranded ${newHelperName}.app (${variant.bundleId}, LC_UUID=${uuid})`);
+    }
   }
 }
 
@@ -269,6 +314,15 @@ async function main() {
   if (fs.existsSync(electronBin)) {
     fs.renameSync(electronBin, appBin);
   }
+  if (fs.existsSync(appBin)) {
+    // Patch Mach-O LC_UUID deterministically from BUNDLE_ID so macOS Sequoia+ Local Network
+    // privacy (TN3179) tracks Curve distinctly from other apps sharing stock Electron binaries.
+    const { uuid } = patchMachOFileUuid(appBin, BUNDLE_ID);
+    console.log(`Patched ${APP_NAME} main executable LC_UUID=${uuid}`);
+  }
+
+  console.log('Rebranding macOS helper apps...');
+  rebrandHelperApps(appBundleDest);
 
   console.log('Updating Info.plist...');
   const plistPath = path.join(appBundleDest, 'Contents', 'Info.plist');
@@ -281,7 +335,7 @@ async function main() {
   plistSet(
     plistPath,
     'NSLocalNetworkUsageDescription',
-    '"Curve needs access to your local network to connect to local routers, gateways, and development servers."',
+    `"${LOCAL_NETWORK_USAGE_DESCRIPTION}"`,
   );
 
   // Register http/https URL schemes so macOS lists Curve under Default web browser
@@ -338,6 +392,9 @@ async function main() {
 
   console.log(`Codesigning app bundle with identity: ${SIGN_IDENTITY}`);
   codesignBundle(appBundleDest, SIGN_IDENTITY);
+  execFileSync('codesign', ['--verify', '--deep', '--strict', '--verbose=2', appBundleDest], {
+    stdio: 'inherit',
+  });
 
   if (NOTARIZE) {
     const notaryTmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'curve-notary-'));

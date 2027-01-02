@@ -62,6 +62,7 @@ import {
 } from '../shared/types';
 import {
   extractExternalUrlsFromArgv,
+  formatLoadFailureToast,
   formatWindowTitle,
   isAllowedTabUrl,
   resolveNavigationInput,
@@ -2343,6 +2344,16 @@ function createBrowserWindowContext(options: {
           return;
         }
         ctx.linkPreview.update(url, ctx.viewManager.getViewportBounds());
+      },
+      onLoadFailed: (tabId, details) => {
+        if (ctx.state.activeTabId !== tabId) return;
+        const message = formatLoadFailureToast({
+          ...details,
+          platform: process.platform,
+        });
+        if (message) {
+          showToast(ctx, message);
+        }
       },
       ...(!isPrivate
         ? {

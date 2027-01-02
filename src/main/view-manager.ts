@@ -61,6 +61,10 @@ export interface ViewManagerCallbacks {
   onShortcut: (event: ShortcutEvent) => void;
   onFindResult?: (tabId: string, result: FindResultPayload) => void;
   onTargetUrlChange?: (tabId: string, url: string) => void;
+  onLoadFailed?: (
+    tabId: string,
+    details: { errorCode: number; errorDescription: string; url: string },
+  ) => void;
   onHistoryVisit?: (tabId: string, visit: { url: string; title?: string; favicon?: string }) => void;
   onHistoryMetadata?: (
     tabId: string,
@@ -743,7 +747,7 @@ export class ViewManager {
       }
     });
 
-    wc.on('did-fail-load', (_event, _errorCode, _errorDescription, _validatedURL, isMainFrame) => {
+    wc.on('did-fail-load', (_event, errorCode, errorDescription, validatedURL, isMainFrame) => {
       if (!isMainFrame || wc.isDestroyed()) return;
       const committedUrl = wc.getURL();
       if (
@@ -756,6 +760,11 @@ export class ViewManager {
       ) {
         this.callbacks.onRuntimeChange();
       }
+      this.callbacks.onLoadFailed?.(tabId, {
+        errorCode,
+        errorDescription,
+        url: validatedURL || committedUrl,
+      });
     });
 
     wc.on('page-title-updated', (_event, title) => {
